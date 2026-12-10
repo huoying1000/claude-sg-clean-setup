@@ -17,14 +17,41 @@ jobs:
         run: |
           bash -n scripts/vps-deploy-singbox.sh
 
-      - name: Verify template placeholders remain intact
+      - name: Validate Windows script encodings & line endings (PS1 BOM+CRLF, CMD no-BOM+CRLF)
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys
+
+          errors = []
+          for p in sorted(pathlib.Path("scripts").glob("*.ps1")):
+              data = p.read_bytes()
+              if not data.startswith(b"\xef\xbb\xbf"):
+                  errors.append(f"{p}: missing UTF-8 BOM (required for Windows PowerShell 5.1 Chinese text)")
+              if b"\n" in data.replace(b"\r\n", b""):
+                  errors.append(f"{p}: contains bare LF (must be CRLF)")
+
+          for p in sorted(pathlib.Path("scripts").glob("*.cmd")):
+              data = p.read_bytes()
+              if data.startswith(b"\xef\xbb\xbf"):
+                  errors.append(f"{p}: must NOT have UTF-8 BOM (breaks @echo off in cmd.exe)")
+              if b"\n" in data.replace(b"\r\n", b""):
+                  errors.append(f"{p}: contains bare LF (must be CRLF)")
+
+          if errors:
+              for e in errors:
+                  print("::error::" + e)
+              sys.exit(1)
+          print("Windows script encoding & CRLF check passed!")
+          PY
+
+      - name: Validate Clash YAML template placeholders
         run: |
           grep -q "<VPS_IP>" configs/clash-verge-sg.template.yaml
           grep -q "<TROJAN_PASSWORD>" configs/clash-verge-sg.template.yaml
 
       - name: Check for forbidden private keys or local secret files
         run: |
-          if git ls-files | grep -E '^(configs/.*\.ya?ml|scripts/.*\.local\.json|.*\.(key|pem|crt))$' | grep -v '\.template\.ya\?ml$'; then
+          if git ls-files | grep -E '^(configs/.*\.ya?ml|.*\.local\.json|config\.json|sing-box\.json|\.env(\..*)?|.*credentials.*|.*\.(key|pem|crt))$' | grep -v '\.template\.ya\?ml$'; then
             echo "::error::Detected tracked sensitive local config or key file!"
             exit 1
           fi
@@ -39,12 +66,11 @@ jobs:
           import ipaddress, pathlib, re, sys
 
           ALLOWED_PUBLIC_IPS = {"1.1.1.1", "1.0.0.1", "223.5.5.5", "119.29.29.29"}
-          IPV4_RE = re.compile(r"\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b")
-          # Exclude firewall boundary range endpoints used in claude-desktop-firewall.ps1
           ALLOWED_RANGE_ENDPOINTS = {
               "0.0.0.0", "126.255.255.255", "128.0.0.0",
               "198.17.255.255", "198.19.0.0", "255.255.255.255"
           }
+          IPV4_RE = re.compile(r"(?<![vV0-9.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?![0-9.])")
 
           violations = []
           for path in pathlib.Path(".").rglob("*"):

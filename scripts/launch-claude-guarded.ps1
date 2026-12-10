@@ -1,16 +1,9 @@
-<#
+﻿<#
 .SYNOPSIS
-    Claude Desktop 出口自检守卫启动脚本（支持本地配置持久化、一键创建无黑框桌面快捷方式、防火墙路径漂移检查）。
-.DESCRIPTION
-    在启动 Claude Desktop 前强制校验：
-    1. 本地 Clash Verge Rev 代理端口（默认 127.0.0.1:7897）处于监听状态；
-    2. 通过代理请求 https://api.anthropic.com/cdn-cgi/trace 确认 loc=SG；
-    3. 若配置了 ExpectedIp（参数或 scripts/guard.local.json），校验出口 IP 严格匹配静态 ISP IP；
-    4. 若已安装防火墙隔离规则，校验 Claude Desktop 是否因自动更新导致路径变化并提醒刷新；
-    5. 支持 -InstallShortcut 一键在桌面创建无黑框快捷方式（自动提取 Claude.exe 图标）。
+    Claude Desktop 出口自检守卫启动脚本（极速端口探测、TLS 1.2 显式启用、无 BOM 持久化、全版本路径漂移检测）。
 .EXAMPLE
-    # 一键生成桌面快捷方式并保存期望出口 IP
-    powershell -ExecutionPolicy Bypass -File .\scripts\launch-claude-guarded.ps1 -InstallShortcut
+    # AI 或脚本一键安装桌面无黑框快捷方式（支持非交互传参）
+    powershell -ExecutionPolicy Bypass -File .\scripts\launch-claude-guarded.ps1 -InstallShortcut -ExpectedIp "<YOUR_SG_ISP_IP>" -NonInteractive
 
     # 正常守卫启动
     powershell -ExecutionPolicy Bypass -File .\scripts\launch-claude-guarded.ps1
@@ -23,12 +16,18 @@ param(
     [string]$ExpectedLoc = "",
     [string]$ExpectedIp = "",
     [string]$ClaudeExePath = "",
-    [switch]$InstallShortcut
+    [switch]$InstallShortcut,
+    [switch]$NonInteractive
 )
 
 $ErrorActionPreference = "Stop"
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $LocalConfigPath = Join-Path $ScriptDir "guard.local.json"
+
+# 显式启用 TLS 1.2，兼容 Windows PowerShell 5.1 (.NET 4.x)
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+} catch { }
 
 function Show-Alert {
     param(
@@ -40,29 +39,61 @@ function Show-Alert {
     try {
         Add-Type -AssemblyName PresentationFramework -ErrorAction SilentlyContinue
         [System.Windows.MessageBox]::Show($Message, $Title, "OK", $Icon) | Out-Null
+    } catch { }
+}
+
+function Test-TcpPortFast {
+    param([string]$TargetHost, [int]$TargetPort, [int]$TimeoutMs = 1500)
+    $client = New-Object System.Net.Sockets.TcpClient
+    try {
+        $iar = $client.BeginConnect($TargetHost, $TargetPort, $null, $null)
+        $wait = $iar.AsyncWaitHandle.WaitOne($TimeoutMs, $false)
+        if (-not $wait) { return $false }
+        $client.EndConnect($iar)
+        return $true
     } catch {
-        # 无 GUI 环境忽略弹窗
+        return $false
+    } finally {
+        $client.Close()
     }
 }
 
-function Find-ClaudeExe {
+function Find-AllClaudeExes {
     param([string]$CustomPath)
+    $found = New-Object System.Collections.Generic.List[string]
     if ($CustomPath -and (Test-Path $CustomPath)) {
-        return (Resolve-Path $CustomPath).Path
+        $found.Add((Resolve-Path $CustomPath).Path)
+        return @($found)
     }
+
+    $appRoot = "$env:LOCALAPPDATA\AnthropicClaude"
+    if (Test-Path $appRoot) {
+        $appDirs = Get-ChildItem -Path $appRoot -Filter "app-*" -Directory -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending
+        foreach ($dir in $appDirs) {
+            $exe = Join-Path $dir.FullName "Claude.exe"
+            if (Test-Path $exe) { $found.Add($exe) }
+        }
+    }
+
     $candidates = @(
         "$env:LOCALAPPDATA\AnthropicClaude\Claude.exe",
         "$env:LOCALAPPDATA\Programs\Claude\Claude.exe"
     )
     foreach ($p in $candidates) {
-        if (Test-Path $p) { return $p }
+        if (Test-Path $p) { $found.Add($p) }
     }
-    $appDirs = Get-ChildItem -Path "$env:LOCALAPPDATA\AnthropicClaude" -Filter "app-*" -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending
-    foreach ($dir in $appDirs) {
-        $exe = Join-Path $dir.FullName "Claude.exe"
-        if (Test-Path $exe) { return $exe }
-    }
-    return $null
+
+    try {
+        $pkgs = Get-AppxPackage -Name "*Claude*" -ErrorAction SilentlyContinue
+        foreach ($pkg in $pkgs) {
+            if ($pkg.InstallLocation) {
+                $msixExes = Get-ChildItem -Path $pkg.InstallLocation -Filter "Claude.exe" -Recurse -ErrorAction SilentlyContinue
+                foreach ($m in $msixExes) { $found.Add($m.FullName) }
+            }
+        }
+    } catch { }
+
+    return @($found | Select-Object -Unique)
 }
 
 # 读取本地持久化配置（若存在）
@@ -87,9 +118,9 @@ if (-not $ClaudeExePath -and $saved["ClaudeExePath"]) { $ClaudeExePath = $saved[
 # 模式一：一键安装桌面无黑框快捷方式
 if ($InstallShortcut) {
     Write-Host "=== 配置 Claude Desktop 出口守卫与桌面快捷方式 ===" -ForegroundColor Cyan
-    $inputIp = Read-Host "可选：请输入你的新加坡静态 ISP 出口 IP（留空则仅校验 loc=$ExpectedLoc）"
-    if ($inputIp.Trim()) {
-        $ExpectedIp = $inputIp.Trim()
+    if (-not $NonInteractive -and -not $ExpectedIp) {
+        $inputIp = Read-Host "可选：请输入你的新加坡静态 ISP 出口 IP（留空则仅校验 loc=$ExpectedLoc）"
+        if ($inputIp.Trim()) { $ExpectedIp = $inputIp.Trim() }
     }
 
     $cfgObj = [ordered]@{
@@ -99,8 +130,9 @@ if ($InstallShortcut) {
         ExpectedIp    = $ExpectedIp
         ClaudeExePath = $ClaudeExePath
     }
-    $cfgObj | ConvertTo-Json -Depth 3 | Set-Content -Path $LocalConfigPath -Encoding UTF8
-    Write-Host "[OK] 已保存本地守卫配置（已被 .gitignore 忽略）: $LocalConfigPath" -ForegroundColor Green
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($LocalConfigPath, ($cfgObj | ConvertTo-Json -Depth 3), $utf8NoBom)
+    Write-Host "[OK] 已保存本地守卫配置（无 BOM UTF-8，已被 .gitignore 忽略）: $LocalConfigPath" -ForegroundColor Green
 
     $desktopPath = [Environment]::GetFolderPath("Desktop")
     $shortcutPath = Join-Path $desktopPath "Claude (SG Guarded).lnk"
@@ -111,21 +143,20 @@ if ($InstallShortcut) {
     $shortcut.WorkingDirectory = $ScriptDir
     $shortcut.Description = "Claude Desktop (新加坡出口守卫启动)"
 
-    $exeForIcon = Find-ClaudeExe -CustomPath $ClaudeExePath
-    if ($exeForIcon) {
-        $shortcut.IconLocation = "$exeForIcon,0"
+    $allExes = @(Find-AllClaudeExes -CustomPath $ClaudeExePath)
+    if ($allExes.Count -gt 0) {
+        $shortcut.IconLocation = "$($allExes[0]),0"
     }
     $shortcut.Save()
 
     Write-Host "[OK] 已在桌面创建无黑框快捷方式: $shortcutPath" -ForegroundColor Green
-    Write-Host "以后请直接双击桌面上的「Claude (SG Guarded)」启动 Claude Desktop！" -ForegroundColor Yellow
+    Write-Host "以后请直接双击桌面上的 Claude (SG Guarded) 启动 Claude Desktop！" -ForegroundColor Yellow
     exit 0
 }
 
 # 模式二：守卫启动流程
-Write-Host "[1/4] 检查本地 Clash 代理端口 ${ProxyHost}:${ProxyPort}..." -ForegroundColor Cyan
-$tcpTest = Test-NetConnection -ComputerName $ProxyHost -Port $ProxyPort -WarningAction SilentlyContinue
-if (-not $tcpTest.TcpTestSucceeded) {
+Write-Host "[1/4] 极速检查本地 Clash 代理端口 ${ProxyHost}:${ProxyPort}..." -ForegroundColor Cyan
+if (-not (Test-TcpPortFast -TargetHost $ProxyHost -TargetPort $ProxyPort -TimeoutMs 1500)) {
     Show-Alert "未检测到本地代理监听 (${ProxyHost}:${ProxyPort})！请先启动 Clash Verge Rev 并开启 TUN + 规则模式。"
     exit 1
 }
@@ -160,23 +191,25 @@ if ($ExpectedIp -and ($actualIp -ne $ExpectedIp)) {
     exit 1
 }
 
-Write-Host "[3/4] 定位 Claude Desktop 并校验防火墙隔离规则..." -ForegroundColor Cyan
-$exePath = Find-ClaudeExe -CustomPath $ClaudeExePath
-if (-not $exePath) {
+Write-Host "[3/4] 定位 Claude Desktop 并校验全版本防火墙隔离规则..." -ForegroundColor Cyan
+$allExes = @(Find-AllClaudeExes -CustomPath $ClaudeExePath)
+if ($allExes.Count -eq 0) {
     Show-Alert "出口校验已通过，但未找到 Claude.exe。请确认已安装 Claude Desktop 或通过 -ClaudeExePath 指定路径。"
     exit 1
 }
+$launchExe = $allExes[0]
 
-# 检查防火墙规则是否因 Claude Desktop 自动更新出现路径漂移
-$fwRules = Get-NetFirewallRule -Group "ClaudeSG-Desktop-Isolation" -ErrorAction SilentlyContinue
-if ($fwRules) {
-    $boundPrograms = @($fwRules | Get-NetFirewallApplicationFilter | ForEach-Object { $_.Program })
-    if ($boundPrograms -notcontains $exePath) {
-        Show-Alert "检测到 Claude Desktop 已更新版本（路径变为 $exePath），现有防火墙规则尚未覆盖新版本。请重新运行 scripts\3-setup-claude-guard.cmd 刷新规则后再启动！" "Claude SG Guard - 需要刷新防火墙规则" "Warning"
+# 检查是否所有实际可执行路径（含最新 app-* 与 MSIX）均已被防火墙隔离规则覆盖
+$fwRules = @(Get-NetFirewallRule -Group "ClaudeSG-Desktop-Isolation" -ErrorAction SilentlyContinue)
+if ($fwRules.Count -gt 0) {
+    $boundPrograms = @($fwRules | Get-NetFirewallApplicationFilter | ForEach-Object { $_.Program.ToLowerInvariant() })
+    $uncovered = @($allExes | Where-Object { $boundPrograms -notcontains $_.ToLowerInvariant() })
+    if ($uncovered.Count -gt 0) {
+        Show-Alert "检测到 Claude Desktop 已更新版本（新路径未被防火墙规则覆盖：$($uncovered -join '; ')）。请重新运行 scripts\3-setup-claude-guard.cmd 刷新规则后再启动！" "Claude SG Guard - 需要刷新防火墙规则" "Warning"
         exit 1
     }
 }
 
 Write-Host "[4/4] 所有校验通过，正在启动 Claude Desktop..." -ForegroundColor Cyan
-Start-Process -FilePath $exePath
-Write-Host "[OK] 已安全启动 Claude Desktop ($exePath)。" -ForegroundColor Green
+Start-Process -FilePath $launchExe
+Write-Host "[OK] 已安全启动 Claude Desktop ($launchExe)。" -ForegroundColor Green

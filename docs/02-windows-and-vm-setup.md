@@ -38,7 +38,7 @@
 2. 在该分身中打开 `chrome://settings/languages`：
    - 添加 `English (United States)` 或 `English (Singapore)` 并**置顶**；
    - **彻底移除** `Chinese (Simplified)` / `zh-CN`（未移除会被 CleanIP 扣 22 分）。
-3. 安装扩展 **WebRTC Control**，并按以下正确方式开启：
+3. 安装扩展 **WebRTC Control**，并按以下正确方式开启（**若此时你电脑还没有临时梯子打不开 Chrome 商店，先跳过这一步，等第 3、4 步把 Clash 跑通后再回来装**）：
    - 点击 Chrome 右上角 **拼图图标（扩展程序）** → 把 `WebRTC Control` **固定（Pin）到工具栏** → **左键点击工具栏上的插件图标使其点亮变蓝**（不要点进扩展的“网站权限设置页”，那里没有开关）。
 4. 打开 `chrome://settings/system`，关闭 **“关闭 Google Chrome 后继续运行后台应用”**（避免关闭窗口后进程残留导致切节点不生效）。
 5. （可选）打开 `chrome://flags`，搜索 `Experimental QUIC protocol` 并设为 **Disabled**（避免部分环境下 QUIC/UDP 导致 Google 或代理偶发异常）。
@@ -54,6 +54,7 @@
 
 ### 1. 虚拟机基础配置建议
 - **安装目录与虚拟机目录必须分开**：切勿把 VMware 软件本体和虚拟机 `.vmx` 文件放在同一个文件夹（否则容易报 `Unable to find the VMX binary 'vmware-vmx.exe'`）；可将虚拟机单独存放在 `D:\VMs\Win11-SG` 防爆 C 盘。
+- **Clash 装在哪里？**：**强烈建议直接把 Clash Verge Rev 装在虚拟机内部并开启独立 TUN**，同时在虚拟机内同样运行 `1-win-env-tune.cmd` 关闭 IPv6 并安装英文 Chrome + `WebRTC Control`，隔离最彻底、不干扰宿主机网络。
 - **显示设置**：勾选 **加速 3D 图形（Accelerate 3D graphics）**，提升浏览器渲染流畅度。
 - **VMware Tools**：系统装好后第一时间安装 VMware Tools，并在虚拟机选项中开启 **客户机与宿主机时间同步**（内部时区设为 `Singapore Standard Time`）；装好后即可直接从宿主机拖拽安装包或复制粘贴。
 

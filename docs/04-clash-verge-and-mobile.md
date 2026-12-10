@@ -4,18 +4,27 @@
 
 ---
 
+## 0. 下载官方 Clash Verge Rev（切勿百度搜假官网）
+
+如尚未安装，请前往官方 GitHub Releases 下载 Windows 64 位安装包（认准文件名含 **`x64-setup.exe`**）：
+- 官方下载页：`https://github.com/clash-verge-rev/clash-verge-rev/releases`
+- 若之前电脑装过 v2rayN / 旧版 Clash 等其他代理软件，请先**彻底退出并关闭它们的开机自启**，避免占用 `7897` 端口或系统代理冲突。
+
+---
+
 ## 1. 一键生成本地配置文件（免手动改 YAML）
 
-- **新手推荐方式**：直接双击 [`scripts/2-render-clash-config.cmd`](../scripts/2-render-clash-config.cmd)，按提示依次粘贴 `<VPS_IP>` 与 `<TROJAN_PASSWORD>`，脚本会自动校验格式并生成：
+- **AI 自动代办（推荐）**：直接把 VPS IP 和 Trojan 密码交给 AI，由 AI 运行 `render-clash-config.ps1 -VpsIp ... -TrojanPassword ... -NoPause` 一键生成。
+- **手动双击方式**：直接双击 [`scripts/2-render-clash-config.cmd`](../scripts/2-render-clash-config.cmd)，按提示依次粘贴 `<VPS_IP>` 与 `<TROJAN_PASSWORD>`，脚本会自动校验格式并生成无 BOM UTF-8 的：
   1. `configs/clash-verge-sg.yaml`（已被 `.gitignore` 忽略，不会误提交到 Git）；
   2. 手机端 Shadowrocket 专用的 `trojan://` 链接（仅包含 443 / 8443）。
-- **手动方式**：复制 [`configs/clash-verge-sg.template.yaml`](../configs/clash-verge-sg.template.yaml) 为 `clash-verge-sg.yaml`，全局替换 `<VPS_IP>` 和 `<TROJAN_PASSWORD>`（注意删掉尖括号 `< >`）。
+- **手动替换方式**：复制 [`configs/clash-verge-sg.template.yaml`](../configs/clash-verge-sg.template.yaml) 为 `clash-verge-sg.yaml`，全局替换 `<VPS_IP>` 和 `<TROJAN_PASSWORD>`（注意删掉尖括号 `< >`）。
 
 ### 为什么日常要开“规则模式 (Rule)”而不是“全局 (Global)”？
 
-- 很多从机场过来的新手担心开“规则模式”会让 Claude 漏走直连。其实本模板的分流逻辑是：**仅直连局域网与明确的国内域名/IP（`LAN / private / cn`），最后一行是 `MATCH,Proxy` 兜底**——所有 Anthropic / Claude / CleanIP 及一切境外域名都会 100% 强制走新加坡代理，同时不影响国内网站速度。
+- 很多从机场过来的新手担心开“规则模式”会让 Claude 漏走直连。其实本模板的分流逻辑是：**仅直连局域网与明确的国内域名/IP（`LAN / private / cn`），阻断 QUIC (`UDP/443`) 防静态 ISP 丢包，最后一行是 `MATCH,Proxy` 兜底**——所有 Anthropic / Claude / CleanIP 及一切境外域名都会 100% 强制走新加坡代理，同时不影响国内网站速度。
 - 境外 DNS 强制附带 `#Proxy`（`https://1.1.1.1/dns-query#Proxy`），彻底杜绝本地运营商子网（ECS）暴露。
-- 故障转移：`Proxy` 默认选 `SG-Auto`（`fallback`），主端口 `443` 异常时自动切 `8443`。
+- 故障转移：`Proxy` 默认选 `SG-Auto`（`fallback`），主端口 `443` 异常时自动切 `8443`（如果 VPS 部署时未开启 `9443`，测速时 `SG-VPS-Direct-9443` 显示超时属正常，直接忽略）。
 
 ---
 

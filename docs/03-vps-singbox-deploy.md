@@ -23,7 +23,7 @@
 
 ## 2. 通过 SSH 登录 VPS（新手最高频防翻车提醒）
 
-在 Windows 11 打开 **终端（PowerShell / CMD）**，输入（将 `<VPS_IP>` 替换为你的真实 VPS IPv4）：
+按 **`Win + X`** → 选择 **「终端 (Terminal)」**（在 Vultr 实例详情页 `Overview` 可直接复制 IPv4，点眼睛图标复制 Root Password），然后输入：
 
 ```powershell
 ssh root@<VPS_IP>
@@ -36,18 +36,19 @@ ssh root@<VPS_IP>
 
 ---
 
-## 3. 一键部署与幂等维护 `sing-box`
+## 3. 一键拉取并部署 `sing-box`
 
-确认提示符已是 `root@...:~#` 后，下载或上传 [`scripts/vps-deploy-singbox.sh`](../scripts/vps-deploy-singbox.sh) 并运行：
+确认提示符已是 `root@...:~#` 后，直接复制以下 3 行命令一键拉取并运行：
 
 ```bash
+curl -fsSL https://raw.githubusercontent.com/huoying1000/claude-sg-clean-setup/main/scripts/vps-deploy-singbox.sh -o vps-deploy-singbox.sh
 chmod +x vps-deploy-singbox.sh
 sudo ./vps-deploy-singbox.sh
 ```
 
-脚本 v1.2 内置多项新手防呆与运维能力：
-1. **SOCKS5 整行粘贴自动拆解**：直接粘贴代理商后台生成的 `IP:端口:用户名:密码` 即可自动拆分（也支持分步输入）。注意这里填的是 **SOCKS5 代理账密，不是你登录代理商官网的邮箱密码**。
-2. **安全 JSON 生成与新版本兼容**：通过 `jq` 构造配置（密码含特殊符号也不会损坏 JSON）；若上游 SOCKS5 填写域名，自动配置 `dns` 与 `route.default_domain_resolver`（兼容 sing-box 1.12+）。
+脚本 v1.3 内置多项新手防呆与运维能力：
+1. **防锁死 SSH + 整行粘贴拆解**：自动探测当前 SSH 端口并放行 UFW（即使非 22 端口也不会锁死）；直接整行粘贴代理商后台生成的 `IP:端口:用户名:密码` 即可自动拆分（保留密码中冒号，注意**不是你登录代理商官网的邮箱密码**）。
+2. **安全 JSON 生成与新版本兼容**：通过 `jq` 构造配置；若上游 SOCKS5 填写域名，自动生成 sing-box 1.12+ 新版 typed DNS schema (`type: "udp"`) 与 `route.default_domain_resolver`。
 3. **自动备份、回滚与防 SSH 断线丢失凭据**：
    - 重启 `sing-box` 前会自动把连接信息保存到 `/root/sing-box-credentials.txt`（600 权限）；
    - **重要现象说明**：如果你本机当前正开着 Clash TUN 通过这台 VPS 连接 SSH，重启 `sing-box` 瞬间可能会出现 `Connection reset` 断线——这属于正常现象，并非部署失败！重新 SSH 登录后运行以下命令即可验收并查看密码：

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# vps-deploy-singbox.sh (v1.1)
-# Ubuntu 24.04 LTS 幂等交互式部署 & 维护 sing-box（双端口 Trojan+TLS 转发至静态 ISP）
+# vps-deploy-singbox.sh (v1.3)
+# Ubuntu 24.04 LTS 幂等部署 & 维护 sing-box（双端口 Trojan+TLS 转发至静态 ISP）
 #
 # 功能亮点：
 # - 幂等维护：支持 --install / --update-isp / --rotate-password / --uninstall
-# - 安全生成：使用 jq 构造 JSON，彻底避免密码特殊字符导致语法破坏
-# - 故障自愈：写入前自动备份，sing-box check 失败自动回滚旧配置
-# - 兼容新版：支持 sing-box 1.11 / 1.12+（域名上游自动配置 default_domain_resolver）
-# - 端口预检：自动检查 443/8443/9443 端口占用并提示
+# - 防锁死 SSH：自动探测当前 SSH 端口与 sshd 配置端口并全部放行 UFW
+# - 安全解析：支持整行粘贴 IP:端口:用户名:密码（保留密码末尾冒号）+ jq 构造 JSON
+# - 兼容新版：支持 sing-box 1.12+ typed DNS server schema (type: "udp")
+# - 故障自愈：写入前自动备份，check 或重启失败自动回滚配置与凭据文件
 # - 上游自检：部署后本机通过 SOCKS5 实测 api.anthropic.com/cdn-cgi/trace
 # ==============================================================================
 
@@ -18,6 +18,7 @@ CONFIG_FILE="/etc/sing-box/config.json"
 CERT_DIR="/etc/sing-box/certs"
 CERT_FILE="${CERT_DIR}/cert.pem"
 KEY_FILE="${CERT_DIR}/private.key"
+CRED_FILE="/root/sing-box-credentials.txt"
 SNI_HOST="www.cloudflare.com"
 
 MODE="auto"
@@ -49,6 +50,24 @@ is_ipv4() {
   [[ "${ip}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]
 }
 
+detect_ssh_ports() {
+  local ports=()
+  if [[ -n "${SSH_CONNECTION:-}" ]]; then
+    local conn_port
+    conn_port="$(awk '{print $4}' <<< "${SSH_CONNECTION}")"
+    [[ "${conn_port}" =~ ^[0-9]+$ ]] && ports+=("${conn_port}")
+  fi
+  if command -v sshd >/dev/null 2>&1; then
+    while IFS= read -r p; do
+      [[ "${p}" =~ ^[0-9]+$ ]] && ports+=("${p}")
+    done < <(sshd -T 2>/dev/null | awk '/^port /{print $2}')
+  fi
+  if [[ ${#ports[@]} -eq 0 ]]; then
+    ports=(22)
+  fi
+  printf '%s\n' "${ports[@]}" | sort -u
+}
+
 check_port_conflict() {
   local port="$1"
   local conflict
@@ -62,9 +81,15 @@ check_port_conflict() {
 }
 
 ensure_dependencies() {
-  echo "[*] 检查并安装基础依赖 (curl, openssl, jq, ufw, ca-certificates)..."
-  apt-get update -y >/dev/null
-  apt-get install -y curl openssl jq ufw ca-certificates iproute2 >/dev/null
+  local missing=()
+  for cmd in curl openssl jq ufw ss; do
+    command -v "${cmd}" >/dev/null 2>&1 || missing+=("${cmd}")
+  done
+  if [[ ${#missing[@]} -gt 0 ]]; then
+    echo "[*] 安装基础依赖 (curl, openssl, jq, ufw, ca-certificates, iproute2)..."
+    apt-get update -y >/dev/null
+    apt-get install -y curl openssl jq ufw ca-certificates iproute2 >/dev/null
+  fi
 
   if ! command -v sing-box >/dev/null 2>&1; then
     echo "[*] 安装官方 sing-box..."
@@ -97,14 +122,37 @@ prompt_isp_info() {
   echo "  [重要提示] 这里填的是代理商后台生成的 SOCKS5 代理账密，"
   echo "            不是你登录代理商官网的邮箱密码！"
   echo "  支持两种输入方式："
-  echo "    方式 A：直接整行粘贴  IP:端口:用户名:密码  (自动拆解)"
+  echo "    方式 A：直接整行粘贴  IP:端口:用户名:密码  (自动拆解，保留密码中冒号)"
   echo "    方式 B：仅输入 IP/域名 后按回车，进入分步输入"
   echo "------------------------------------------------------------"
   read -rp "请输入 SOCKS5 服务器 (或整行粘贴 IP:端口:用户名:密码): " RAW_INPUT
   RAW_INPUT="$(echo -n "${RAW_INPUT}" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
 
+  if [[ "${RAW_INPUT}" == socks5://* || "${RAW_INPUT}" == socks://* ]]; then
+    echo "[ERROR] 检测到 URI 格式 (${RAW_INPUT%%://*}://...)，请改用 'IP:端口:用户名:密码' 或仅输入 IP 后分步填写。"
+    exit 1
+  fi
+
   if [[ "${RAW_INPUT}" == *:* ]]; then
-    IFS=':' read -r ISP_HOST ISP_PORT ISP_USER ISP_PASS <<< "${RAW_INPUT}"
+    # 使用参数展开逐段剥离前 3 个 ':'，避免密码末尾带 ':' 时被 IFS read 截断
+    local rest1 rest2
+    ISP_HOST="${RAW_INPUT%%:*}"
+    rest1="${RAW_INPUT#*:}"
+    if [[ "${rest1}" == *:* ]]; then
+      ISP_PORT="${rest1%%:*}"
+      rest2="${rest1#*:}"
+      if [[ "${rest2}" == *:* ]]; then
+        ISP_USER="${rest2%%:*}"
+        ISP_PASS="${rest2#*:}"
+      else
+        ISP_USER="${rest2}"
+        ISP_PASS=""
+      fi
+    else
+      ISP_PORT="${rest1}"
+      ISP_USER=""
+      ISP_PASS=""
+    fi
     echo "[*] 已自动拆解 -> 服务器: ${ISP_HOST} | 端口: ${ISP_PORT} | 用户名: ${ISP_USER:-<无>} | 密码: $( [[ -n "${ISP_PASS:-}" ]] && echo "<已读取>" || echo "<无>" )"
   else
     ISP_HOST="${RAW_INPUT}"
@@ -130,6 +178,12 @@ prompt_isp_info() {
     echo "[ERROR] SOCKS5 端口无效：${ISP_PORT}"
     exit 1
   fi
+}
+
+get_public_ipv4() {
+  curl -4 -fsS --max-time 4 https://api.ipify.org 2>/dev/null \
+    || curl -4 -fsS --max-time 4 https://ifconfig.me 2>/dev/null \
+    || echo "<VPS_IP>"
 }
 
 generate_and_apply_config() {
@@ -197,7 +251,7 @@ generate_and_apply_config() {
     + (if $need_dns then {
         dns: {
           servers: [
-            { tag: "cf-dns", address: "1.1.1.1", detour: "direct-out" }
+            { type: "udp", tag: "cf-dns", server: "1.1.1.1" }
           ],
           strategy: "ipv4_only"
         }
@@ -236,49 +290,67 @@ generate_and_apply_config() {
 
   mkdir -p /etc/sing-box
   local backup_file=""
+  local cred_backup=""
   if [[ -f "${CONFIG_FILE}" ]]; then
     backup_file="${CONFIG_FILE}.bak.$(date +%Y%m%d%H%M%S)"
     cp "${CONFIG_FILE}" "${backup_file}"
     echo "[*] 已备份原配置至 ${backup_file}"
   fi
+  if [[ -f "${CRED_FILE}" ]]; then
+    cred_backup="${CRED_FILE}.bak"
+    cp "${CRED_FILE}" "${cred_backup}"
+  fi
 
   mv "${tmp_cfg}" "${CONFIG_FILE}"
   chmod 600 "${CONFIG_FILE}"
 
-  echo "[*] 配置 UFW 防火墙规则..."
-  ufw allow 22/tcp >/dev/null
+  echo "[*] 配置 UFW 防火墙规则（自动探测并放行当前 SSH 端口）..."
+  while IFS= read -r ssh_p; do
+    echo "    放行 SSH 端口: ${ssh_p}/tcp"
+    ufw allow "${ssh_p}/tcp" >/dev/null
+  done < <(detect_ssh_ports)
   ufw allow 443/tcp >/dev/null
   ufw allow 8443/tcp >/dev/null
   if [[ "${enable_direct}" =~ ^[Yy]$ ]]; then
     ufw allow 9443/tcp >/dev/null
+  else
+    ufw delete allow 9443/tcp >/dev/null 2>&1 || true
   fi
   ufw --force enable >/dev/null
 
   # 重启前先保存凭据至 /root/sing-box-credentials.txt（防止开着 Clash TUN 时重启导致 SSH 瞬断而看不到密码）
   local pre_vps_ip
-  pre_vps_ip="$(curl -4 -fsS --max-time 4 https://api.ipify.org 2>/dev/null || echo "<VPS_IP>")"
-  cat > /root/sing-box-credentials.txt <<CRED
+  pre_vps_ip="$(get_public_ipv4)"
+  cat > "${CRED_FILE}" <<CRED
 VPS_IP=${pre_vps_ip}
 TROJAN_PASSWORD=${trojan_pass}
 PORTS=443,8443$( [[ "${enable_direct}" =~ ^[Yy]$ ]] && echo ",9443" )
 SNI=${SNI_HOST}
 CRED
-  chmod 600 /root/sing-box-credentials.txt
+  chmod 600 "${CRED_FILE}"
 
-  echo "[*] 即将重启 sing-box 服务（连接凭据已预先保存至 /root/sing-box-credentials.txt）..."
+  echo "[*] 即将重启 sing-box 服务（连接凭据已预先保存至 ${CRED_FILE}）..."
   echo "    [提示] 若你本机正开着 Clash TUN 通过本 VPS 连接 SSH，重启瞬间可能出现 Connection reset 断线，"
-  echo "           这属于正常现象！重新 ssh 登录执行 'ss -tlnp | grep sing-box' 和 'cat /root/sing-box-credentials.txt' 即可。"
+  echo "           这属于正常现象！重新 ssh 登录执行 'ss -tlnp | grep sing-box' 和 'cat ${CRED_FILE}' 即可。"
   systemctl enable sing-box >/dev/null
-  if ! systemctl restart sing-box || [[ "$(systemctl is-active sing-box || true)" != "active" ]]; then
+  systemctl restart sing-box || true
+  sleep 1
+  if [[ "$(systemctl is-active sing-box || true)" != "active" ]]; then
     echo "[ERROR] sing-box 启动失败！"
     if [[ -n "${backup_file}" && -f "${backup_file}" ]]; then
       echo "[*] 正在自动回滚至备份配置 ${backup_file}..."
       cp "${backup_file}" "${CONFIG_FILE}"
+      if [[ -n "${cred_backup}" && -f "${cred_backup}" ]]; then
+        mv "${cred_backup}" "${CRED_FILE}"
+      else
+        rm -f "${CRED_FILE}"
+      fi
       systemctl restart sing-box || true
     fi
     journalctl -u sing-box -n 25 --no-pager || true
     exit 1
   fi
+  rm -f "${cred_backup}" 2>/dev/null || true
 }
 
 verify_upstream_socks() {
@@ -295,9 +367,8 @@ verify_upstream_socks() {
 
   local trace_out
   if trace_out="$(curl "${curl_args[@]}" "https://api.anthropic.com/cdn-cgi/trace" 2>&1)"; then
-    local loc ip_val
+    local loc
     loc="$(echo "${trace_out}" | awk -F= '$1=="loc"{print $2}')"
-    ip_val="$(echo "${trace_out}" | awk -F= '$1=="ip"{print $2}')"
     echo "[OK] 上游静态 ISP 实测连通成功！Anthropic 识别地区: loc=${loc:-unknown} (出口 IP 已连通)"
     if [[ "${loc}" != "SG" ]]; then
       echo "[WARN] 注意：Anthropic 返回的地区为 '${loc}' 而非 'SG'，请确认静态 ISP 归属地。"
@@ -309,20 +380,25 @@ verify_upstream_socks() {
 }
 
 do_uninstall() {
-  read -rp "确认要卸载 sing-box 配置与自签证书吗？[y/N]: " CONFIRM
+  read -rp "确认要卸载 sing-box 配置、自签证书、凭据文件及 UFW 转发端口吗？[y/N]: " CONFIRM
   if [[ ! "${CONFIRM}" =~ ^[Yy]$ ]]; then
     echo "已取消。"
     exit 0
   fi
   systemctl stop sing-box 2>/dev/null || true
   systemctl disable sing-box 2>/dev/null || true
-  rm -rf /etc/sing-box
-  echo "[OK] 已停止 sing-box 并清理 /etc/sing-box。"
+  rm -rf /etc/sing-box "${CRED_FILE}" "${CRED_FILE}.bak"
+  if command -v ufw >/dev/null 2>&1; then
+    ufw delete allow 443/tcp >/dev/null 2>&1 || true
+    ufw delete allow 8443/tcp >/dev/null 2>&1 || true
+    ufw delete allow 9443/tcp >/dev/null 2>&1 || true
+  fi
+  echo "[OK] 已停止 sing-box，清理配置、凭据文件及 443/8443/9443 UFW 规则。"
   exit 0
 }
 
 echo "============================================================"
-echo "  sing-box 新加坡双端口 Trojan+TLS 中转部署与维护脚本 v1.1"
+echo "  sing-box 新加坡双端口 Trojan+TLS 中转部署与维护脚本 v1.3"
 echo "============================================================"
 
 if [[ "${MODE}" == "auto" && -f "${CONFIG_FILE}" ]]; then
@@ -396,7 +472,7 @@ case "${MODE}" in
     ;;
 esac
 
-VPS_IP="$(curl -4 -fsS --max-time 5 https://api.ipify.org || echo "<VPS_IP>")"
+VPS_IP="$(get_public_ipv4)"
 
 echo ""
 echo "============================================================"
@@ -410,6 +486,7 @@ if [[ "${ENABLE_DIRECT}" =~ ^[Yy]$ ]]; then
   echo "  直出端口 (VPS)  : 9443 (SG-VPS-Direct-9443，严禁加入自动测速组)"
 fi
 echo "  SNI / 自签证书  : ${SNI_HOST} (客户端需开启 skip-cert-verify / Allow Insecure)"
+echo "  凭据备份文件    : ${CRED_FILE} (600 权限)"
 echo "============================================================"
 echo "提醒 1：若云服务商控制台自带安全组/外部防火墙，请务必放行 TCP 443 / 8443$( [[ "${ENABLE_DIRECT}" =~ ^[Yy]$ ]] && echo " / 9443" )。"
 echo "提醒 2：请妥善保存以上凭据，切勿粘贴到公开聊天或提交到 Git！"
