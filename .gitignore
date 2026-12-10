@@ -1,0 +1,32 @@
+# Local Clash / proxy configs containing real IPs or passwords
+configs/*.yaml
+configs/*.yml
+!configs/*.template.yaml
+!configs/*.template.yml
+
+# Local sing-box configs, keys, and certificates
+*.key
+*.pem
+*.crt
+config.json
+sing-box.json
+
+# Environment & secrets
+.env
+.env.*
+secrets/
+*.secret
+
+# Logs & temporary files
+*.log
+*.tmp
+*.bak
+
+# OS generated files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor & IDE directories
+.vscode/
+.idea/

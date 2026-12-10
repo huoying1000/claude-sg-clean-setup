@@ -1,0 +1,116 @@
+# Clash Verge Rev 脱敏配置模板（新加坡双端口 Trojan/TLS + 防 DNS/IPv6 泄漏）
+# 使用说明：
+# 1. 复制本文件为 clash-verge-sg.yaml（切勿将含真实凭据的文件提交到 Git）
+# 2. 全局替换以下占位符：
+#    - <VPS_IP>           : 你的新加坡中转 VPS 公网 IPv4 地址
+#    - <TROJAN_PASSWORD>  : vps-deploy-singbox.sh 生成的 Trojan 密码
+# 3. 导入 Clash Verge Rev 后开启：规则模式 (Rule) + 系统代理 + Service Mode + TUN 模式
+
+mixed-port: 7897
+allow-lan: false
+bind-address: 127.0.0.1
+mode: rule
+log-level: info
+ipv6: false
+unified-delay: true
+tcp-concurrent: true
+
+dns:
+  enable: true
+  listen: 0.0.0.0:1053
+  ipv6: false
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  fake-ip-filter:
+    - "*.lan"
+    - "*.local"
+    - "localhost.ptlogin2.qq.com"
+    - "time.*.com"
+    - "ntp.*.com"
+    - "+.msftconnecttest.com"
+    - "+.msftncsi.com"
+  default-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+  # 境外 DNS 强制走 Proxy，防止本地运营商子网 (ECS) 暴露
+  nameserver:
+    - https://1.1.1.1/dns-query#Proxy
+    - https://1.0.0.1/dns-query#Proxy
+  nameserver-policy:
+    "geosite:cn,private":
+      - 223.5.5.5
+      - 119.29.29.29
+
+tun:
+  enable: true
+  stack: mixed
+  auto-route: true
+  auto-detect-interface: true
+  dns-hijack:
+    - any:53
+    - tcp://any:53
+  strict-route: true
+
+proxies:
+  - name: "SG-ISP-443"
+    type: trojan
+    server: "<VPS_IP>"
+    port: 443
+    password: "<TROJAN_PASSWORD>"
+    sni: "www.cloudflare.com"
+    skip-cert-verify: true
+    udp: true
+
+  - name: "SG-ISP-8443"
+    type: trojan
+    server: "<VPS_IP>"
+    port: 8443
+    password: "<TROJAN_PASSWORD>"
+    sni: "www.cloudflare.com"
+    skip-cert-verify: true
+    udp: true
+
+  # 可选：VPS 原生新加坡直出端口（仅在部署脚本中启用了 9443 端口时可用）
+  # 用途：临时解决 HGC 广播段在 Google 服务被识别为香港的问题，用完立即切回 SG-Auto
+  - name: "SG-VPS-Direct-9443"
+    type: trojan
+    server: "<VPS_IP>"
+    port: 9443
+    password: "<TROJAN_PASSWORD>"
+    sni: "www.cloudflare.com"
+    skip-cert-verify: true
+    udp: true
+
+proxy-groups:
+  - name: "Proxy"
+    type: select
+    proxies:
+      - "SG-Auto"
+      - "SG-ISP-443"
+      - "SG-ISP-8443"
+      - "SG-VPS-Direct-9443"
+
+  - name: "SG-Auto"
+    type: fallback
+    url: "https://www.gstatic.com/generate_204"
+    interval: 180
+    tolerance: 100
+    proxies:
+      - "SG-ISP-443"
+      - "SG-ISP-8443"
+
+rules:
+  # 局域网与私有地址直连
+  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
+  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+  - GEOSITE,private,DIRECT
+  - GEOIP,private,DIRECT,no-resolve
+
+  # 中国大陆域名与 IP 直连
+  - GEOSITE,cn,DIRECT
+  - GEOIP,CN,DIRECT,no-resolve
+
+  # 其余全部流量（含 Anthropic / Claude / CleanIP 等）强制走 Proxy
+  - MATCH,Proxy
