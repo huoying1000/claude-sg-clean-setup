@@ -99,9 +99,13 @@ if (-not $ClaudeExePath -and $saved["ClaudeExePath"]) { $ClaudeExePath = $saved[
 
 if ($InstallShortcut) {
     Write-Host "=== 配置 Claude Desktop 出口守卫与桌面快捷方式 ===" -ForegroundColor Cyan
-    if (-not $NonInteractive -and -not $ExpectedIp) {
-        $inputIp = Read-Host "可选：请输入你的新加坡静态 ISP 出口 IP（留空则仅校验 loc=$ExpectedLoc）"
-        if ($inputIp.Trim()) { $ExpectedIp = $inputIp.Trim() }
+    if (-not $NonInteractive) {
+        $inputLoc = Read-Host "可选：请输入目标出口地区码（如 SG/JP/US/UK，直接回车默认 $ExpectedLoc）"
+        if ($inputLoc.Trim()) { $ExpectedLoc = $inputLoc.Trim().ToUpperInvariant() }
+        if (-not $ExpectedIp) {
+            $inputIp = Read-Host "可选：请输入你的静态 ISP 出口 IP（留空则仅校验 loc=$ExpectedLoc）"
+            if ($inputIp.Trim()) { $ExpectedIp = $inputIp.Trim() }
+        }
     }
 
     $cfgObj = [ordered]@{ ProxyHost = $ProxyHost; ProxyPort = $ProxyPort; ExpectedLoc = $ExpectedLoc; ExpectedIp = $ExpectedIp; ClaudeExePath = $ClaudeExePath }

@@ -1,4 +1,4 @@
-# 01. 新加坡独享静态 ISP 选购下单指南与社区实测榜
+# 01. 独享静态 ISP 选购下单指南与社区实测榜（支持 SG / JP / US / UK 等多地区）
 
 搭建 Claude 稳定环境的第一道关就是出口 IP。IP 质量不达标，后续代理和浏览器再怎么调优都可能触发风控。
 
@@ -9,7 +9,7 @@
 ### ① 下单前认准这 4 个关键词（缺一不可）
 - **协议**：必须支持 **`SOCKS5`**（不要只给 HTTP 的）。
 - **类型**：必须是 **`Static Residential` / `Static ISP` + `Dedicated`（独享静态住宅/ISP）**。
-- **地区**：**`Singapore (SG)`**（与北京时间同 UTC+8、延迟低、便于新加坡区 Google Play 订阅）。
+- **地区**：默认推荐 **`Singapore (SG)`**（与北京时间同 UTC+8、延迟低、便于新加坡区 Google Play 订阅）；也同样支持 **`Japan (JP)` / `US` / `UK`** 等其他 [Anthropic 支持地区](https://www.anthropic.com/legal/supported-regions)（本仓库脚本支持通过 `-Region` 与 `--loc` 切换对应时区与地区校验）。
 - **计费**：优先**月付单 IP**，且支持买后免费换 IP 或退款（千万别一上来年付开盲盒）。
 
 ### ② 下单页面 3 个必躲勾选项

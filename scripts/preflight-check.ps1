@@ -1,18 +1,31 @@
 ﻿<#
 .SYNOPSIS
-    Phase -1 只读环境与能力预检脚本 v1.6.0（诚实汇报 unknown 与端口冲突，零修改、零凭据）。
+    Phase -1 只读环境与能力预检脚本 v1.7.0（支持多地区 -Region SG/JP/US-West/US-East/UK，诚实汇报 unknown 与端口冲突，零修改、零凭据）。
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\preflight-check.ps1
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\preflight-check.ps1 -Region JP
 #>
 
 [CmdletBinding()]
 param(
+    [ValidateSet("SG", "JP", "US-West", "US-East", "UK")]
+    [string]$Region = "SG",
+    [string]$ExpectedTimezone = "",
     [int]$ClashPort = 7897
 )
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot = Split-Path -Parent $ScriptDir
 $warnings = New-Object System.Collections.Generic.List[string]
+
+$RegionTzMap = @{
+    "SG"      = "Singapore Standard Time"
+    "JP"      = "Tokyo Standard Time"
+    "US-West" = "Pacific Standard Time"
+    "US-East" = "Eastern Standard Time"
+    "UK"      = "GMT Standard Time"
+}
+$TargetTz = if ($ExpectedTimezone) { $ExpectedTimezone.Trim() } else { $RegionTzMap[$Region] }
 
 $isAdmin = "unknown"
 try {
@@ -56,7 +69,6 @@ try {
         $portOpen = $false
     }
 } catch {
-    # Get-NetTCPConnection 在无匹配监听端口时会抛 ObjectNotFound
     if ($_.FullyQualifiedErrorId -match 'ObjectNotFound|NoMatchingMSInstance') {
         $portOpen = $false
     } else {
@@ -79,10 +91,10 @@ $overallStatus = if ($warnings.Count -gt 0) { "partial" } else { "ok" }
 
 $nextAction = if ($portConflict) {
     "Resolve port $ClashPort conflict ($portOwner) before starting Clash Verge Rev"
-} elseif ($tz -ne "Singapore Standard Time") {
-    "Run Phase 1: win-env-tune.ps1 (timezone not set to Singapore Standard Time)"
+} elseif ($tz -ne $TargetTz) {
+    "Run Phase 1: win-env-tune.ps1 -Region $Region (current timezone=$tz, expected=$TargetTz)"
 } elseif (-not $clashConfigExists) {
-    "Run Phase 2/3: deploy VPS & render configs/clash-verge-sg.yaml"
+    "Run Phase 2/3: deploy VPS (--loc) & render configs/clash-verge-sg.yaml"
 } elseif ($portOpen -ne $true) {
     "Open Clash Verge Rev, import configs/clash-verge-sg.yaml, and enable Rule + Service Mode + TUN"
 } else {
@@ -92,6 +104,8 @@ $nextAction = if ($portConflict) {
 $result = [ordered]@{
     stage                 = "preflight"
     status                = $overallStatus
+    target_region         = $Region
+    expected_timezone     = $TargetTz
     os                    = [System.Environment]::OSVersion.VersionString
     is_admin              = $isAdmin
     timezone              = $tz
