@@ -27,7 +27,7 @@
 
 ---
 
-## 最快上手方式（实验预览 · Windows 渲染未验证）
+## 最快上手方式（实验预览 · Windows CI 通过，真实端到端未验证）
 
 - **最懒方式 A（有本地 AI 助手）**：连网页都不用点下载，直接把下面这句话发给你的本地 AI（Antigravity / Codex / Cursor 等）：
   > **「请从 `https://github.com/huoying1000/claude-sg-clean-setup` 拉取实验预览 `v1.6.1` 到独立版本目录（若目标目录已存在请停止不要覆盖），先运行只读预检并读取 `.agents/skills/claude-sg-setup/SKILL.md` 带我一步步完成搭建。」**
