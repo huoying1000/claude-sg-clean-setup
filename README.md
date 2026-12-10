@@ -6,8 +6,8 @@
 [![Server: sing-box](https://img.shields.io/badge/Server-sing--box-green)](docs/03-vps-singbox-deploy.md)
 [![Sanitization Check](https://github.com/huoying1000/claude-sg-clean-setup/actions/workflows/sanitization-check.yml/badge.svg)](.github/workflows/sanitization-check.yml)
 
-> **为 AI 协作代办而生的「独享静态 ISP + VPS 双端口 Trojan/TLS + Clash Verge Rev」部署与运维套件（默认以新加坡 SG 为例，同样支持日本 JP、美国 US、英国 UK 等支持地区）。**
-> 把仓库链接交给本地 AI 助手（Antigravity / Codex / Cursor 等），AI 会先执行只读预检，再按阶段自动运行本机脚本、校验配置与排错；涉及付款、密码输入、UAC 提权与 Clash 开关等高敏感动作则清晰交接给你本人完成。
+> **为多模型 AI 协作代办而生的「独享静态 ISP + VPS 双端口 Trojan/TLS + Clash Verge Rev」部署与运维套件（默认以新加坡 SG 为例，同样支持日本 JP、美国 US、英国 UK 等支持地区）。**
+> 仓库已提供标准 [`AGENTS.md`](AGENTS.md)、[`CLAUDE.md`](CLAUDE.md) 与 [`.agents/skills/claude-sg-setup/SKILL.md`](.agents/skills/claude-sg-setup/SKILL.md)，支持 **Antigravity / Codex CLI / Claude Code / Cursor / Windsurf / OpenCode** 等本地 AI 助手自动加载：AI 会先执行只读预检（含 Clash 实际模式/TUN 探测与 `ANTHROPIC_*` 环境变量冲突扫描），再按阶段自动运行本机脚本、校验配置与排错；涉及付款、密码输入、UAC 提权与 Clash 开关等高敏感动作则清晰交接给你本人完成。
 
 ---
 
@@ -20,13 +20,14 @@
 | **3. 同地区（或就近）轻量 VPS** | `1C1G` / `Ubuntu 24.04 LTS` / 仅 IPv4（关 IPv6 与自动备份），云商安全组放行 TCP `443/8443` | 实测参考 [Vultr](https://www.vultr.com/)（约 \$5~\$6/月）；逐按钮下单路径见 [docs/03](docs/03-vps-singbox-deploy.md) |
 | **4. 两个基础软件** | **Google Chrome** 与 **Clash Verge Rev** | Chrome 英文分身可用脚本一键建快捷方式；Clash 可跑 `scripts/install-clash-verge.ps1` 自动从 [官方 Releases](https://github.com/clash-verge-rev/clash-verge-rev/releases) 拉取 `x64-setup.exe` |
 
-> **已经有其中几样？不用重买、直接跳过！**
-> 无论你已经装好了 Clash/Chrome，还是手头已经有静态 IP 或海外 VPS，都**可以直接跳过对应步骤**——让 AI 先跑只读预检（`preflight-check.ps1` 自动列出 `can_skip` 可跳过项），再把你已有资源的脱敏情况告诉 AI，AI 会逐项自检帮你判断**「直接复用 / 补齐配置 / 需更换」**。
+> **已经有其中几样（或已有日常机场订阅）？不用重买、也不必覆盖！**
+> - 无论你已经装好了 Clash/Chrome，还是手头已经有静态 IP 或海外 VPS，都**可以直接跳过对应步骤**——让 AI 先跑只读预检（`preflight-check.ps1` 自动列出 `can_skip` 可跳过项），再把已有资源的脱敏情况告诉 AI 即可复用。
+> - **已有日常机场订阅的用户**：可用 `render-clash-config.ps1 -Mode ExtendScript` 生成 Clash Verge Rev 全局扩展脚本，**保留你原有机场订阅不变**，仅让 Claude / Anthropic / CleanIP 流量单独走独享静态 ISP。
 
 ### 人类 vs AI 清晰分工
 
-- **你亲自完成（保安全红线，密码不进聊天框）**：付款买静态 ISP 和 VPS → 弹出 UAC 时确认提权 → 在 SSH 与本地弹窗中隐藏粘贴凭据 → 在 Clash Verge Rev 导入生成的 `.yaml` 并开 3 个开关 → 在英文 Chrome 分身打开 `cleanip.io/claude` 脱敏验收。
-- **AI 与脚本自动代办**：按 3 题个性化偏好（地区/支付/路线）输出精简点击路径 → 只读预检并自动列出已有可跳过步骤（`can_skip`）→ 自动拉取 Clash Verge 官方安装包与生成桌面独立英文 Chrome 快捷方式 → 备份原值并调优时区/IPv6（支持 `-Restore` 还原）→ 事务级部署 VPS `sing-box` 并先测上游 → 渲染并通过结构校验输出本地 `configs/clash-verge-sg.yaml` → 原子安装 Claude Desktop `ActiveStore` 双栈防火墙隔离与守卫快捷方式。
+- **你亲自完成（保安全红线，密码不进聊天框）**：付款买静态 ISP 和 VPS → 弹出 UAC 时确认提权 → 在 SSH 与本地弹窗中隐藏粘贴凭据 → 在 Clash Verge Rev 导入生成的 `.yaml`（或粘贴扩展脚本）并开 3 个开关 → 在英文 Chrome 分身打开 `cleanip.io/claude` 脱敏验收。
+- **AI 与脚本自动代办**：按 3 题个性化偏好（地区/支付/路线）输出精简点击路径 → 深度只读预检（自动列出 `can_skip`、探测 Clash 实际 `mode`/TUN 状态与 `ANTHROPIC_*` 环境变量冲突）→ 自动拉取 Clash Verge 官方安装包与生成桌面独立英文 Chrome 快捷方式 → 备份原值并调优时区/IPv6（支持 `-Restore` 还原）→ 事务级部署 VPS `sing-box` 并先测上游 → 渲染带 30 秒保活（防 Claude Code CLI 60s 断流）的独立 YAML 或扩展脚本 → 自动配置 Claude Code CLI `~/.claude/settings.json` 代理（支持 `-Restore`）→ 原子安装 Claude Desktop `ActiveStore` 双栈防火墙隔离与守卫快捷方式。
 
 ---
 
@@ -36,11 +37,11 @@
   ```powershell
   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\preflight-check.ps1
   ```
-- **最懒方式 A（有本地 AI 助手）**：连网页都不用点下载，直接把下面这句话发给你的本地 AI（Antigravity / Codex / Cursor 等）：
-  > **「请从 `https://github.com/huoying1000/claude-sg-clean-setup` 拉取实验预览 `v1.8.1` 到独立版本目录（若目标目录已存在请停止不要覆盖），先运行只读预检并读取 `.agents/skills/claude-sg-setup/SKILL.md` 帮我自检哪些步骤可以直接跳过、哪些需要补充。」**
+- **最懒方式 A（有本地 AI 助手）**：连网页都不用点下载，直接把下面这句话发给你的本地 AI（Antigravity / Codex / Claude Code / Cursor 等）：
+  > **「请从 `https://github.com/huoying1000/claude-sg-clean-setup` 拉取实验预览 `v1.9.0` 到独立版本目录（若目标目录已存在请停止不要覆盖），先运行只读预检并读取 `AGENTS.md` 与 `.agents/skills/claude-sg-setup/SKILL.md` 帮我自检哪些步骤可以直接跳过、哪些需要补充。」**
 - **最懒方式 B（手动开始，1 行命令下载到独立版本目录；已存在即停止）**：按 `Win + X` → 选「终端」，复制粘贴下面这一行直接回车：
   ```powershell
-  $ErrorActionPreference="Stop"; $v="1.8.1"; $d="$env:USERPROFILE\claude-sg-clean-setup-$v"; if(Test-Path -LiteralPath $d){ Write-Warning "目标目录已存在：$d，已停止下载以免覆盖旧配置。运行 explorer `"$d`" 可直接打开。"; return }; $z="$env:TEMP\claude-sg-$v.zip"; Invoke-WebRequest "https://github.com/huoying1000/claude-sg-clean-setup/archive/refs/tags/v$v.zip" -OutFile $z; Expand-Archive -LiteralPath $z -DestinationPath $env:USERPROFILE; Remove-Item -LiteralPath $z; explorer $d
+  $ErrorActionPreference="Stop"; $v="1.9.0"; $d="$env:USERPROFILE\claude-sg-clean-setup-$v"; if(Test-Path -LiteralPath $d){ Write-Warning "目标目录已存在：$d，已停止下载以免覆盖旧配置。运行 explorer `"$d`" 可直接打开。"; return }; $z="$env:TEMP\claude-sg-$v.zip"; Invoke-WebRequest "https://github.com/huoying1000/claude-sg-clean-setup/archive/refs/tags/v$v.zip" -OutFile $z; Expand-Archive -LiteralPath $z -DestinationPath $env:USERPROFILE; Remove-Item -LiteralPath $z; explorer $d
   ```
 - **网页版 AI（无本地终端）**：直接把 [SKILL.md](.agents/skills/claude-sg-setup/SKILL.md) 全文复制发给 AI 即可开始一对一引导。
 

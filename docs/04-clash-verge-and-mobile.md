@@ -12,15 +12,22 @@
 
 ---
 
-## 1. 一键生成本地配置文件（免手动改 YAML）
+## 1. 一键生成本地配置文件（支持两种模式，免手动改 YAML）
 
-- **本地双击安全生成（推荐，密码隐藏不回显且不经过聊天框）**：直接双击 [`scripts/2-render-clash-config.cmd`](../scripts/2-render-clash-config.cmd)，按提示输入 `<VPS_IP>` 与隐藏输入的 `<TROJAN_PASSWORD>`，自动原子写入无 BOM UTF-8 的 `configs/clash-verge-sg.yaml`（默认不含未启用的 `9443`，也不在屏幕打印明文手机链接；如需导出 Shadowrocket 链接请显式传 `-PrintMobileLinks`）。
-- **命令行进阶参数**：若 VPS 使用了真实域名受信任证书，可传 `-Sni <域名> -VerifyCert`（将自动把 `skip-cert-verify` 设为 `false`）。
+- **模式 A：独立全套配置（默认，适合无现有机场订阅或希望全套托管的用户）**：
+  - 直接双击 [`scripts/2-render-clash-config.cmd`](../scripts/2-render-clash-config.cmd)，按提示输入 `<VPS_IP>` 与隐藏输入的 `<TROJAN_PASSWORD>`，自动原子写入无 BOM UTF-8 的 `configs/clash-verge-sg.yaml`（默认不含未启用的 `9443`，内置 `keep-alive-interval: 30` 防止 Claude Code CLI 等长流式输出在 60 秒断流，也不在屏幕打印明文手机链接；如需导出 Shadowrocket 链接请显式传 `-PrintMobileLinks`）。
+  - 若 VPS 使用了真实域名受信任证书，可传 `-Sni <域名> -VerifyCert`（将自动把 `skip-cert-verify` 设为 `false`）。
+- **模式 B：全局扩展脚本（`-Mode ExtendScript`，适合已有日常机场订阅、不想覆盖原订阅的用户）**：
+  - 在仓库根目录运行：
+    ```powershell
+    powershell -ExecutionPolicy Bypass -File .\scripts\render-clash-config.ps1 -Mode ExtendScript
+    ```
+  - 生成本地被 `.gitignore` 忽略的 `configs/clash-verge-merge.js`：将其内容粘贴进 Clash Verge Rev 的 **订阅（Profiles）→ 全局扩展脚本（Global Extend Script）** 并启用，即可**保留你原有机场订阅不变**，仅将 `anthropic.com`、`claude.ai`、`claude.com`、`claudeusercontent.com`、`cleanip.io`、`sentry.io` 路由至独享静态 ISP（`Claude-Static-Auto`）并补齐 30 秒保活。
 - **手动替换方式**：复制 [`configs/clash-verge-sg.template.yaml`](../configs/clash-verge-sg.template.yaml) 为 `clash-verge-sg.yaml`，全局替换 `<VPS_IP>` 和 `<TROJAN_PASSWORD>`（注意删掉尖括号 `< >`）。
 
 ### 为什么日常建议用“规则模式 (Rule)”而不是“全局 (Global)”？
 
-- 本模板的分流逻辑是：局域网私有段与 `geosite:cn / geoip:CN` 走直连，阻断境外 QUIC (`UDP/443`) 防止静态 ISP 不支持 UDP 导致卡顿，最后一行 `MATCH,Proxy` 兜底所有未匹配的境外域名（含 Anthropic / Claude / CleanIP）。
+- 本模板的分流逻辑是：局域网私有段与 `geosite:cn / geoip:CN` 走直连，阻断境外 QUIC (`UDP/443`) 防止静态 ISP 不支持 UDP 导致卡顿，设置 `keep-alive-interval: 30` 防止长连接流式输出超时，最后一行 `MATCH,Proxy` 兜底所有未匹配的境外域名（含 Anthropic / Claude / CleanIP）。
 - 境外 DNS 附带 `#Proxy`（`https://1.1.1.1/dns-query#Proxy`）以减少本地运营商子网（ECS）暴露；注意 Windows TUN 无法自动劫持发往本地网络的直连 DNS，需配合重启禁用 IPv6 与 `cleanip.io/claude` 实测确认。
 - 故障转移：`Proxy` 默认选 `SG-Auto`（`fallback`），主端口 `443` 异常时自动切 `8443`（两端口共用同一 VPS 与同一上游，仅应对单端口故障）。`render-clash-config.ps1` 默认不生成 `9443` 节点，仅在加 `-IncludeDirect9443` 时输出。
 

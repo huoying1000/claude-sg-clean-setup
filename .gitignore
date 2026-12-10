@@ -1,8 +1,10 @@
 # Local Clash / proxy configs containing real IPs or passwords
 configs/*.yaml
 configs/*.yml
+configs/*.js
 !configs/*.template.yaml
 !configs/*.template.yml
+!configs/*.template.js
 
 # Local script settings containing personal ISP IP or paths
 scripts/*.local.json

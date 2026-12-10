@@ -12,6 +12,7 @@ log-level: info
 ipv6: false
 unified-delay: true
 tcp-concurrent: true
+keep-alive-interval: 30
 
 dns:
   enable: true

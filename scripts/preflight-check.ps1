@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    Phase -1 只读环境与能力预检脚本 v1.8.1（自动识别已有软件/配置并给出可跳过步骤清单，零修改、零凭据）。
+    Phase -1 只读环境与能力预检脚本 v1.9.0（新增 Clash 实际模式/TUN 探测与 Claude Code CLI 环境变量冲突只读扫描，零修改、零凭据）。
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\preflight-check.ps1
     powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\preflight-check.ps1 -Region JP
@@ -11,7 +11,8 @@ param(
     [ValidateSet("SG", "JP", "US-West", "US-East", "UK")]
     [string]$Region = "SG",
     [string]$ExpectedTimezone = "",
-    [int]$ClashPort = 7897
+    [int]$ClashPort = 7897,
+    [int]$ClashApiPort = 9097
 )
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -81,7 +82,56 @@ try {
     else { $warnings.Add("port_check_failed") }
 }
 
+# 只读查询本机 Mihomo 控制 API（默认 127.0.0.1:9097/configs），探测实际 mode 与 tun.enable（无凭据、短超时）
+$clashMode = "unknown"
+$clashTunEnabled = "unknown"
+if ($portOpen -eq $true -and -not $portConflict) {
+    try {
+        $apiResp = Invoke-RestMethod -Uri "http://127.0.0.1:$ClashApiPort/configs" -Method Get -TimeoutSec 1 -ErrorAction Stop
+        if ($apiResp -and $apiResp.mode) {
+            $clashMode = [string]$apiResp.mode
+        }
+        if ($apiResp -and $apiResp.tun -and ($null -ne $apiResp.tun.enable)) {
+            $clashTunEnabled = [bool]$apiResp.tun.enable
+        }
+    } catch {
+        # 控制端口未开放、需要密钥或非默认端口时安静降级为 unknown
+    }
+}
+
 $clashConfigExists = Test-Path -LiteralPath (Join-Path $RepoRoot "configs\clash-verge-sg.yaml")
+$clashExtendScriptExists = Test-Path -LiteralPath (Join-Path $RepoRoot "configs\clash-verge-merge.js")
+
+# 只读检测 Claude Code CLI 环境变量冲突（仅报变量名与作用域，绝不输出任何明文值）
+$claudeEnvConflicts = New-Object System.Collections.Generic.List[string]
+foreach ($varName in @("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY")) {
+    foreach ($scope in @("User", "Machine")) {
+        try {
+            $val = [System.Environment]::GetEnvironmentVariable($varName, $scope)
+            if (-not [string]::IsNullOrWhiteSpace($val)) {
+                $claudeEnvConflicts.Add("$varName ($scope)")
+            }
+        } catch { }
+    }
+}
+if ($claudeEnvConflicts.Count -gt 0) {
+    $warnings.Add("claude_cli_conflicting_anthropic_env_detected")
+}
+
+# 只读检测 ~/.claude/settings.json 是否已配置代理
+$claudeCodeProxyConfigured = $false
+$claudeSettingsPath = Join-Path $env:USERPROFILE ".claude\settings.json"
+if (Test-Path -LiteralPath $claudeSettingsPath -PathType Leaf) {
+    try {
+        $cs = Get-Content -LiteralPath $claudeSettingsPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($cs -and $cs.env -and ($cs.env.HTTPS_PROXY -or $cs.env.HTTP_PROXY -or $cs.env.https_proxy -or $cs.env.http_proxy)) {
+            $claudeCodeProxyConfigured = $true
+        }
+    } catch {
+        $claudeCodeProxyConfigured = "unknown"
+        $warnings.Add("claude_settings_json_parse_failed")
+    }
+}
 
 $fwActiveCount = "unknown"
 try {
@@ -98,7 +148,8 @@ if ($hasClashVerge) { $canSkip.Add("install_clash_verge") }
 if ($hasEnChromeShortcut) { $canSkip.Add("setup_chrome_en_shortcut") }
 if ($tz -eq $TargetTz) { $canSkip.Add("set_timezone") }
 if ($ipv6Val -eq 255) { $canSkip.Add("disable_ipv6_registry") }
-if ($clashConfigExists) { $canSkip.Add("render_clash_config") }
+if ($clashConfigExists -or $clashExtendScriptExists) { $canSkip.Add("render_clash_config") }
+if ($claudeCodeProxyConfigured -eq $true -and $claudeEnvConflicts.Count -eq 0) { $canSkip.Add("setup_claude_code_proxy") }
 
 $overallStatus = if ($warnings.Count -gt 0) { "partial" } else { "ok" }
 
@@ -108,36 +159,43 @@ $nextAction = if ($portConflict) {
     "Run scripts/install-clash-verge.ps1 to install Clash Verge Rev"
 } elseif ($tz -ne $TargetTz) {
     "Run Phase 1: win-env-tune.ps1 -Region $Region (current timezone=$tz, expected=$TargetTz)"
-} elseif (-not $clashConfigExists) {
-    "Run Phase 2/3: deploy VPS (--loc) & render configs/clash-verge-sg.yaml"
+} elseif (-not $clashConfigExists -and -not $clashExtendScriptExists) {
+    "Run Phase 2/3: deploy VPS (--loc) & render configs/clash-verge-sg.yaml (or -Mode ExtendScript for existing subscription)"
 } elseif ($portOpen -ne $true) {
-    "Open Clash Verge Rev, import configs/clash-verge-sg.yaml, and enable Rule + Service Mode + TUN"
+    "Open Clash Verge Rev, import config/extend script, and enable Rule + Service Mode + TUN"
+} elseif ($claudeEnvConflicts.Count -gt 0) {
+    "Review conflicting ANTHROPIC_* env vars (see claude_cli_env_conflicts) or run scripts/setup-claude-code-proxy.ps1"
 } else {
     "Verify real proxy path with curl.exe -fsS -x http://127.0.0.1:$ClashPort https://api.anthropic.com/cdn-cgi/trace and cleanip.io/claude"
 }
 
 $result = [ordered]@{
-    stage                 = "preflight"
-    status                = $overallStatus
-    target_region         = $Region
-    expected_timezone     = $TargetTz
-    os                    = [System.Environment]::OSVersion.VersionString
-    is_admin              = $isAdmin
-    installed_apps        = [ordered]@{
+    stage                        = "preflight"
+    status                       = $overallStatus
+    target_region                = $Region
+    expected_timezone            = $TargetTz
+    os                           = [System.Environment]::OSVersion.VersionString
+    is_admin                     = $isAdmin
+    installed_apps               = [ordered]@{
         chrome             = $hasChrome
         clash_verge        = $hasClashVerge
         chrome_en_shortcut = $hasEnChromeShortcut
     }
-    timezone              = $tz
-    ipv6_disabled_value   = $ipv6Val
-    clash_config_rendered = $clashConfigExists
-    clash_port_7897_open  = $portOpen
-    clash_port_owner      = $portOwner
-    clash_port_conflict   = $portConflict
-    firewall_rules_active = $fwActiveCount
-    can_skip              = @($canSkip)
-    warnings              = @($warnings)
-    next_action           = $nextAction
+    timezone                     = $tz
+    ipv6_disabled_value          = $ipv6Val
+    clash_config_rendered        = $clashConfigExists
+    clash_extend_script_rendered = $clashExtendScriptExists
+    clash_port_7897_open         = $portOpen
+    clash_port_owner             = $portOwner
+    clash_port_conflict          = $portConflict
+    clash_mode                   = $clashMode
+    clash_tun_enabled            = $clashTunEnabled
+    claude_code_proxy_configured = $claudeCodeProxyConfigured
+    claude_cli_env_conflicts     = @($claudeEnvConflicts)
+    firewall_rules_active        = $fwActiveCount
+    can_skip                     = @($canSkip)
+    warnings                     = @($warnings)
+    next_action                  = $nextAction
 }
 
 $result | ConvertTo-Json -Depth 4

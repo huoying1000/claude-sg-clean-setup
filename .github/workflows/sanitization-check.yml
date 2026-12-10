@@ -146,6 +146,7 @@ jobs:
 
           import yaml
           default_doc = yaml.safe_load(render(False))
+          assert default_doc.get("keep-alive-interval") == 30, "Missing keep-alive-interval: 30"
           assert [p["name"] for p in default_doc["proxies"]] == ["SG-ISP-443", "SG-ISP-8443"], "Default proxies mismatch"
           groups = {g["name"]: g["proxies"] for g in default_doc["proxy-groups"]}
           assert "Proxy" in groups and "SG-Auto" in groups, "Missing proxy-groups"
@@ -189,7 +190,7 @@ jobs:
 
       - name: Check for forbidden private keys or local secret files
         run: |
-          if git ls-files | grep -E '^(configs/.*\.ya?ml|.*\.local\.json|config\.json|sing-box\.json|\.env(\..*)?|.*credentials.*|.*\.(key|pem|crt))$' | grep -v '\.template\.ya\?ml$'; then
+          if git ls-files | grep -E '^(configs/.*\.(ya?ml|js)|.*\.local\.json|config\.json|sing-box\.json|\.env(\..*)?|.*credentials.*|.*\.(key|pem|crt))$' | grep -vE '\.template\.(ya?ml|js)$'; then
             echo "::error::Detected tracked sensitive local config or key file!"
             exit 1
           fi
@@ -246,7 +247,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Package candidate ZIP, run render-clash-config.ps1 in Windows PowerShell 5.1, and validate with Clash (mihomo) core
+      - name: Package candidate ZIP, parse all PS1, run preflight/render/CLI tests in Windows PowerShell 5.1, and validate with Clash (mihomo) core
         shell: powershell
         run: |
           $ErrorActionPreference = "Stop"
@@ -262,19 +263,74 @@ jobs:
           Expand-Archive -LiteralPath $zipPath -DestinationPath $work
           $repoDir = Join-Path $work "claude-sg-clean-setup-candidate"
 
-          # 2. Execute real render-clash-config.ps1 with dummy credentials
+          # 1b. Parse-validate ALL scripts/*.ps1 with Windows PowerShell 5.1 Parser
+          $ps1Files = Get-ChildItem -Path (Join-Path $repoDir "scripts") -Filter "*.ps1"
+          if ($ps1Files.Count -eq 0) { throw "No .ps1 files found in candidate ZIP" }
+          foreach ($f in $ps1Files) {
+            $parseErrors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$parseErrors)
+            if ($parseErrors -and $parseErrors.Count -gt 0) {
+              $msgs = ($parseErrors | ForEach-Object { "$($_.Extent.StartLineNumber): $($_.Message)" }) -join "; "
+              throw "PS 5.1 parse error in $($f.Name): $msgs"
+            }
+          }
+          Write-Host "PS 5.1 syntax parse passed for $($ps1Files.Count) scripts!"
+
+          # 1c. Run real preflight-check.ps1 and assert valid JSON schema
+          $preflightOut = powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repoDir "scripts\preflight-check.ps1") -Region SG
+          if ($LASTEXITCODE -ne 0) { throw "preflight-check.ps1 failed with exit code $LASTEXITCODE" }
+          $pf = ($preflightOut -join "`n") | ConvertFrom-Json
+          if ($pf.stage -ne "preflight") { throw "Unexpected preflight stage: $($pf.stage)" }
+          if (-not ($pf.PSObject.Properties.Name -contains "clash_mode")) { throw "Missing clash_mode field in preflight JSON" }
+          if (-not ($pf.PSObject.Properties.Name -contains "clash_tun_enabled")) { throw "Missing clash_tun_enabled field in preflight JSON" }
+          if (-not ($pf.PSObject.Properties.Name -contains "claude_cli_env_conflicts")) { throw "Missing claude_cli_env_conflicts field in preflight JSON" }
+          Write-Host "preflight-check.ps1 JSON validation passed!"
+
+          # 2. Execute real render-clash-config.ps1 (FullConfig + ExtendScript) with dummy credentials
           $env:TROJAN_PASSWORD = "DummyTestPassword123!"
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repoDir "scripts\render-clash-config.ps1") -VpsIp "198.18.0.2" -NonInteractive -NoPause
-          if ($LASTEXITCODE -ne 0) { throw "render-clash-config.ps1 failed with exit code $LASTEXITCODE" }
+          if ($LASTEXITCODE -ne 0) { throw "render-clash-config.ps1 (FullConfig) failed with exit code $LASTEXITCODE" }
+
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repoDir "scripts\render-clash-config.ps1") -Mode ExtendScript -VpsIp "198.18.0.2" -NonInteractive -NoPause
+          if ($LASTEXITCODE -ne 0) { throw "render-clash-config.ps1 (ExtendScript) failed with exit code $LASTEXITCODE" }
           Remove-Item Env:TROJAN_PASSWORD -ErrorAction SilentlyContinue
 
           $outYaml = Join-Path $repoDir "configs\clash-verge-sg.yaml"
           if (-not (Test-Path -LiteralPath $outYaml)) { throw "Rendered YAML not found: $outYaml" }
           $yamlText = Get-Content -LiteralPath $outYaml -Raw -Encoding UTF8
           if ($yamlText -match "SG-VPS-Direct-9443") { throw "Default render must NOT include SG-VPS-Direct-9443" }
-          foreach ($req in @('name: "Proxy"', 'name: "SG-Auto"', 'rules:', '- MATCH,Proxy')) {
+          foreach ($req in @('keep-alive-interval: 30', 'name: "Proxy"', 'name: "SG-Auto"', 'rules:', '- MATCH,Proxy')) {
             if ($yamlText.IndexOf($req) -lt 0) { throw "Rendered YAML missing required section: $req" }
           }
+
+          $outJs = Join-Path $repoDir "configs\clash-verge-merge.js"
+          if (-not (Test-Path -LiteralPath $outJs)) { throw "Rendered ExtendScript not found: $outJs" }
+          $jsText = Get-Content -LiteralPath $outJs -Raw -Encoding UTF8
+          if ($jsText -match '<VPS_IP>|<TROJAN_PASSWORD>|<SNI>|<SKIP_CERT_VERIFY>') { throw "Rendered ExtendScript contains unreplaced placeholders" }
+          foreach ($req in @('function main(config)', 'Claude-Static-Auto', '198.18.0.2')) {
+            if ($jsText.IndexOf($req) -lt 0) { throw "Rendered ExtendScript missing required content: $req" }
+          }
+          Write-Host "ExtendScript render validation passed!"
+
+          # 2b. Test setup-claude-code-proxy.ps1 apply & restore in isolated USERPROFILE
+          $fakeProfile = Join-Path $work "fake-user"
+          New-Item -ItemType Directory -Path $fakeProfile | Out-Null
+          $origProfile = $env:USERPROFILE
+          try {
+            $env:USERPROFILE = $fakeProfile
+            powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repoDir "scripts\setup-claude-code-proxy.ps1") -NoPause
+            if ($LASTEXITCODE -ne 0) { throw "setup-claude-code-proxy.ps1 apply failed with exit code $LASTEXITCODE" }
+            $settingsFile = Join-Path $fakeProfile ".claude\settings.json"
+            $parsedSettings = Get-Content -LiteralPath $settingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($parsedSettings.env.HTTPS_PROXY -ne "http://127.0.0.1:7897") { throw "Unexpected HTTPS_PROXY in settings.json" }
+
+            powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repoDir "scripts\setup-claude-code-proxy.ps1") -Restore -NoPause
+            if ($LASTEXITCODE -ne 0) { throw "setup-claude-code-proxy.ps1 restore failed with exit code $LASTEXITCODE" }
+            if (Test-Path -LiteralPath $settingsFile) { throw "settings.json should be removed on restore when it did not exist before" }
+          } finally {
+            $env:USERPROFILE = $origProfile
+          }
+          Write-Host "setup-claude-code-proxy.ps1 apply & restore validation passed!"
 
           # 3. Validate rendered YAML using real Clash (mihomo) core
           $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/MetaCubeX/mihomo/releases/latest" -Headers @{ "User-Agent" = "claude-sg-ci" }
@@ -288,5 +344,5 @@ jobs:
 
           & $mihomoExe.FullName -t -f $outYaml
           if ($LASTEXITCODE -ne 0) { throw "mihomo core config validation failed (exit=$LASTEXITCODE)" }
-          Write-Host "Windows PS 5.1 render + mihomo core validation passed!"
+          Write-Host "Windows PS 5.1 full release gate + mihomo core validation passed!"
 
