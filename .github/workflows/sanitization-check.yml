@@ -86,6 +86,25 @@ jobs:
           fi
           [[ "$(jq -r '.inbounds[0].users[0].password' "${WORK}/etc/config.json")" == "${OLD_PASS}" ]] || { echo "FAIL: rollback password mismatch"; exit 1; }
 
+          # 4b. Credential write failure aborts non-zero, prints no success, preserves old config & old cred
+          mkdir -p "${WORK}/cred_dir"
+          mv "${WORK}/cred.txt" "${WORK}/cred_dir/cred.txt"
+          export SINGBOX_CRED_FILE="${WORK}/cred_dir/cred.txt"
+          OLD_CFG_SHA="$(sha256sum "${WORK}/etc/config.json" | awk '{print $1}')"
+          OLD_CRED_SHA="$(sha256sum "${WORK}/cred_dir/cred.txt" | awk '{print $1}')"
+          chmod 500 "${WORK}/cred_dir"
+          CRED_FAIL_OUT=""
+          if CRED_FAIL_OUT="$(bash scripts/vps-deploy-singbox.sh --rotate-password --non-interactive 2>&1)"; then
+            chmod 700 "${WORK}/cred_dir"
+            echo "FAIL: credential write failure must exit non-zero"; exit 1
+          fi
+          chmod 700 "${WORK}/cred_dir"
+          if grep -q "部署成功" <<< "${CRED_FAIL_OUT}"; then
+            echo "FAIL: credential write failure must not print 部署成功"; exit 1
+          fi
+          [[ "$(sha256sum "${WORK}/etc/config.json" | awk '{print $1}')" == "${OLD_CFG_SHA}" ]] || { echo "FAIL: old config modified on cred write failure"; exit 1; }
+          [[ "$(sha256sum "${WORK}/cred_dir/cred.txt" | awk '{print $1}')" == "${OLD_CRED_SHA}" ]] || { echo "FAIL: old cred modified on cred write failure"; exit 1; }
+
           # 5. Uninstall aborts on stop/disable failure and keeps managed marker; succeeds preserving unrelated.txt
           if MOCK_FAIL_STOP=1 bash scripts/vps-deploy-singbox.sh --uninstall --non-interactive >/dev/null 2>&1; then
             echo "FAIL: uninstall should abort on stop failure"; exit 1
@@ -220,3 +239,54 @@ jobs:
               sys.exit(1)
           print("Sanitization check passed: no unexpected public IPv4 addresses found.")
           PY
+
+  windows-release-test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Package candidate ZIP, run render-clash-config.ps1 in Windows PowerShell 5.1, and validate with Clash (mihomo) core
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ($PSVersionTable.PSEdition -ne "Desktop" -or $PSVersionTable.PSVersion.Major -ne 5) {
+            throw "Expected Windows PowerShell 5.1, got $($PSVersionTable.PSEdition) $($PSVersionTable.PSVersion)"
+          }
+
+          # 1. Build candidate ZIP from git archive and extract to isolated folder
+          $work = Join-Path $env:TEMP ("win-rel-" + [guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Path $work | Out-Null
+          $zipPath = Join-Path $work "candidate.zip"
+          git archive --format=zip --prefix=claude-sg-clean-setup-candidate/ -o $zipPath HEAD
+          Expand-Archive -LiteralPath $zipPath -DestinationPath $work
+          $repoDir = Join-Path $work "claude-sg-clean-setup-candidate"
+
+          # 2. Execute real render-clash-config.ps1 with dummy credentials
+          $env:TROJAN_PASSWORD = "DummyTestPassword123!"
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repoDir "scripts\render-clash-config.ps1") -VpsIp "198.18.0.2" -NonInteractive -NoPause
+          if ($LASTEXITCODE -ne 0) { throw "render-clash-config.ps1 failed with exit code $LASTEXITCODE" }
+          Remove-Item Env:TROJAN_PASSWORD -ErrorAction SilentlyContinue
+
+          $outYaml = Join-Path $repoDir "configs\clash-verge-sg.yaml"
+          if (-not (Test-Path -LiteralPath $outYaml)) { throw "Rendered YAML not found: $outYaml" }
+          $yamlText = Get-Content -LiteralPath $outYaml -Raw -Encoding UTF8
+          if ($yamlText -match "SG-VPS-Direct-9443") { throw "Default render must NOT include SG-VPS-Direct-9443" }
+          foreach ($req in @('name: "Proxy"', 'name: "SG-Auto"', 'rules:', '- MATCH,Proxy')) {
+            if ($yamlText.IndexOf($req) -lt 0) { throw "Rendered YAML missing required section: $req" }
+          }
+
+          # 3. Validate rendered YAML using real Clash (mihomo) core
+          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/MetaCubeX/mihomo/releases/latest" -Headers @{ "User-Agent" = "claude-sg-ci" }
+          $asset = $rel.assets | Where-Object { $_.name -match '^mihomo-windows-amd64-v[0-9.]+\.zip$' } | Select-Object -First 1
+          if (-not $asset) { throw "Could not find mihomo windows amd64 release asset" }
+          $mihomoZip = Join-Path $work "mihomo.zip"
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $mihomoZip
+          Expand-Archive -LiteralPath $mihomoZip -DestinationPath (Join-Path $work "mihomo")
+          $mihomoExe = Get-ChildItem -Path (Join-Path $work "mihomo") -Filter "*.exe" | Select-Object -First 1
+          if (-not $mihomoExe) { throw "mihomo.exe not found after extraction" }
+
+          & $mihomoExe.FullName -t -f $outYaml
+          if ($LASTEXITCODE -ne 0) { throw "mihomo core config validation failed (exit=$LASTEXITCODE)" }
+          Write-Host "Windows PS 5.1 render + mihomo core validation passed!"
+
