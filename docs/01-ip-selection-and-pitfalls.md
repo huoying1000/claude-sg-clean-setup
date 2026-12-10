@@ -25,6 +25,12 @@
 - **看 3 项结果**：Type 为 `ISP` / `Residential`（非 `Hosting`/`Datacenter`）、综合评分 **80+（A 级）**、邻居号段干净。若不达标立刻联系客服换段或退款，**不要拿不达标的 IP 去配 VPS**。
 - （注：`https://cleanip.io/claude` 是全套配好连上代理后，在第 5 步英文 Chrome 分身中做综合体检用的。）
 
+### ④ 参考直达下单路径（以实测跑通的 BeamIP 为例，纯官网链接无返利）
+1. 打开官网：[https://beamip.com/](https://beamip.com/) 并登录账号；
+2. 菜单选 **Static Residential / Native Residential ISP** → 地区选目标国家（默认 `Singapore`）；
+3. 协议确认支持 **`SOCKS5`** → 数量选 `1 IP`、周期选 **月付（1 Month）** → 确认**未勾选**任何自动换 IP 附加项；
+4. 付款后在订单/代理列表页找到 `IP:端口:用户名:密码` 格式字符串（注意**不是官网登录邮箱密码**），立刻按上面第 ③ 步把纯 IP 丢进 CleanIP 验货。
+
 ---
 
 ## 2. 各地区静态 ISP 社区实测榜

@@ -4,20 +4,19 @@
 
 ---
 
-## 1. 新加坡 VPS 选购建议（含 Vultr 实操防坑）
+## 1. 中转 VPS 选购逐按钮路径（以 Vultr 官方直达为例，无返利）
 
-- **购买入口（以 Vultr 新版控制台为例）**：点击左侧 **`Compute → Instances`**（不要误进 Marketplace）→ 点击部署新实例。
-- **地域**：Singapore（新加坡）
-- **配置**：`1 vCPU / 1GB RAM` 即可（仅做加密转发，开销极低）
-- **系统**：选择长期支持版 **`Ubuntu 24.04 LTS x64`**（比刚发布的新版本兼容性更稳）
-- **网络与附加项**：
-  - 仅开启 **Public IPv4**，**不要开启 IPv6**；
-  - 务必**取消勾选 Auto Backup（`$1/mo` 自动备份）**。
+1. 打开官网：[https://www.vultr.com/](https://www.vultr.com/) → 左侧点 **`Compute → Instances`**（不要误进 Marketplace）→ 右上角 **`+ Deploy New Server`**；
+2. **Choose Type**：选 `Cloud Compute`（Regular Performance）；
+3. **Choose Location**：选与静态 ISP 同地区或就近机房（默认 `Singapore`，亦可选 `Tokyo` / `Los Angeles` / `London`）；
+4. **Choose Image**：选长期支持版 **`Ubuntu 24.04 LTS x64`**；
+5. **Choose Plan**：选最便宜的 **`1 vCPU / 1GB RAM`**（约 `\$5~\$6/mo`，仅做加密转发足够）；
+6. **Additional Features**：**取消勾选 Auto Backups（`\$1/mo`）**，**不勾选 IPv6**（仅保留 Public IPv4）；
+7. 点击 **`Deploy Now`**，等待实例状态从 **`Locked`** 变为绿色 **`Running`**（约 1~2 分钟）。
 - **支付与账单地址防坑**：
-  - Vultr 支付宝最低充值 **`$10`**（选 `$5` 会失败），且**仅支持中国大陆实名支付宝，香港 AlipayHK 无法扫码**；
+  - Vultr 支付宝最低充值 **`\$10`**（选 `\$5` 会失败），且**仅支持中国大陆实名支付宝，香港 AlipayHK 无法扫码**；
   - 香港 / 海外用户请直接使用 **Visa / Mastercard**（含 ZA Bank、Mox、Tap & Go 等虚拟卡）或 **PayPal**；
   - 切换国家或刷新页面时邮编框可能被清空：香港无邮编地区填 **`999077`**，账单姓名与地址建议填写**英文拼音**。
-- **等待初始化**：刚创建好的实例状态会显示 **`Locked`**（正常初始化，不是故障），等待 1~2 分钟刷新变为绿色 **`Running`** 后再连接 SSH。
 
 ---
 
@@ -38,12 +37,12 @@ ssh root@<VPS_IP>
 
 ## 3. 一键拉取并部署 `sing-box`
 
-确认提示符已是 `root@...:~#` 后，直接复制以下 3 行命令拉取固定版本 `v1.6.0` 并运行：
+确认提示符已是 `root@...:~#` 后，直接复制以下 3 行命令拉取固定版本 `v1.8.0` 并运行（非新加坡地区把 `--loc SG` 改为 `JP`/`US`/`UK`）：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/huoying1000/claude-sg-clean-setup/v1.6.0/scripts/vps-deploy-singbox.sh -o vps-deploy-singbox.sh
+curl -fsSL https://raw.githubusercontent.com/huoying1000/claude-sg-clean-setup/v1.8.0/scripts/vps-deploy-singbox.sh -o vps-deploy-singbox.sh
 chmod +x vps-deploy-singbox.sh
-sudo ./vps-deploy-singbox.sh
+sudo ./vps-deploy-singbox.sh --loc SG
 ```
 
 脚本 v1.6.0 内置事务级防护与运维能力：
