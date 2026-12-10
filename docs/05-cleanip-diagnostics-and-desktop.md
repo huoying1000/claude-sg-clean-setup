@@ -66,3 +66,26 @@ powershell -ExecutionPolicy Bypass -File .\scripts\claude-desktop-firewall.ps1 -
 # 卸载本仓库安装的防火墙隔离规则（会自动弹 UAC 提权）
 powershell -ExecutionPolicy Bypass -File .\scripts\claude-desktop-firewall.ps1 -Action Remove
 ```
+
+---
+
+## 4. 进阶：Claude Code CLI 代理配置与环境变量冲突排查
+
+如果你同时在终端使用 **Claude Code CLI**（`claude` 命令），常见两个卡点：
+1. **终端没有继承 Clash 代理**：导致 OAuth 登录或 API 请求超时；
+2. **历史中转站环境变量残留**：系统/用户环境变量里残留 `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN` 或 `ANTHROPIC_API_KEY`，覆盖官方 OAuth 登录导致报错。
+
+运行仓库内置的只读预检或一键配置脚本即可排查与修复（修改前自动备份 `~/.claude/settings.json`，支持 `-Restore` 一键回滚）：
+
+```powershell
+# 1. 为 ~/.claude/settings.json 写入 HTTP_PROXY / HTTPS_PROXY (http://127.0.0.1:7897) 与 NO_PROXY
+#    同时只读扫描并提示冲突的 ANTHROPIC_* 环境变量（绝不打印明文密钥）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-claude-code-proxy.ps1
+
+# 2. 若确认不再使用第三方中转站，可显式加 -ClearConflicts 清理用户级 ANTHROPIC_* 冲突变量
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-claude-code-proxy.ps1 -ClearConflicts
+
+# 3. 如需还原 ~/.claude/settings.json 到修改前的备份
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-claude-code-proxy.ps1 -Restore
+```
+
