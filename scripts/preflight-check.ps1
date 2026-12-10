@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    Phase -1 只读环境与能力预检脚本 v1.7.0（支持多地区 -Region SG/JP/US-West/US-East/UK，诚实汇报 unknown 与端口冲突，零修改、零凭据）。
+    Phase -1 只读环境与能力预检脚本 v1.8.1（自动识别已有软件/配置并给出可跳过步骤清单，零修改、零凭据）。
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\preflight-check.ps1
     powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\preflight-check.ps1 -Region JP
@@ -17,6 +17,7 @@ param(
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot = Split-Path -Parent $ScriptDir
 $warnings = New-Object System.Collections.Generic.List[string]
+$canSkip = New-Object System.Collections.Generic.List[string]
 
 $RegionTzMap = @{
     "SG"      = "Singapore Standard Time"
@@ -45,10 +46,19 @@ try {
         $key = Get-Item -Path $regPath -ErrorAction Stop
         if ($key.GetValueNames() -contains "DisabledComponents") { $ipv6Val = $key.GetValue("DisabledComponents") }
         else { $ipv6Val = $null }
-    } else {
-        $ipv6Val = $null
-    }
+    } else { $ipv6Val = $null }
 } catch { $warnings.Add("ipv6_registry_check_failed") }
+
+# 检测本机已安装的基础软件，帮助 AI 判断哪些步骤可直接跳过
+$hasChrome = $false
+foreach ($p in @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe", "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe")) {
+    if ($p -and (Test-Path -LiteralPath $p -PathType Leaf)) { $hasChrome = $true; break }
+}
+$hasClashVerge = $false
+foreach ($p in @("$env:ProgramFiles\Clash Verge\clash-verge.exe", "$env:LOCALAPPDATA\Programs\Clash Verge\clash-verge.exe", "$env:LOCALAPPDATA\Clash Verge\clash-verge.exe")) {
+    if ($p -and (Test-Path -LiteralPath $p -PathType Leaf)) { $hasClashVerge = $true; break }
+}
+$hasEnChromeShortcut = Test-Path -LiteralPath (Join-Path ([Environment]::GetFolderPath("Desktop")) "Chrome (Claude EN).lnk")
 
 $portOpen = "unknown"
 $portOwner = $null
@@ -65,15 +75,10 @@ try {
                 $warnings.Add("port_${ClashPort}_occupied_by_non_clash_process")
             }
         }
-    } else {
-        $portOpen = $false
-    }
+    } else { $portOpen = $false }
 } catch {
-    if ($_.FullyQualifiedErrorId -match 'ObjectNotFound|NoMatchingMSInstance') {
-        $portOpen = $false
-    } else {
-        $warnings.Add("port_check_failed")
-    }
+    if ($_.FullyQualifiedErrorId -match 'ObjectNotFound|NoMatchingMSInstance') { $portOpen = $false }
+    else { $warnings.Add("port_check_failed") }
 }
 
 $clashConfigExists = Test-Path -LiteralPath (Join-Path $RepoRoot "configs\clash-verge-sg.yaml")
@@ -87,10 +92,20 @@ try {
     else { $warnings.Add("firewall_activestore_check_failed") }
 }
 
+# 汇总可直接跳过的步骤
+if ($hasChrome) { $canSkip.Add("install_chrome") }
+if ($hasClashVerge) { $canSkip.Add("install_clash_verge") }
+if ($hasEnChromeShortcut) { $canSkip.Add("setup_chrome_en_shortcut") }
+if ($tz -eq $TargetTz) { $canSkip.Add("set_timezone") }
+if ($ipv6Val -eq 255) { $canSkip.Add("disable_ipv6_registry") }
+if ($clashConfigExists) { $canSkip.Add("render_clash_config") }
+
 $overallStatus = if ($warnings.Count -gt 0) { "partial" } else { "ok" }
 
 $nextAction = if ($portConflict) {
     "Resolve port $ClashPort conflict ($portOwner) before starting Clash Verge Rev"
+} elseif (-not $hasClashVerge) {
+    "Run scripts/install-clash-verge.ps1 to install Clash Verge Rev"
 } elseif ($tz -ne $TargetTz) {
     "Run Phase 1: win-env-tune.ps1 -Region $Region (current timezone=$tz, expected=$TargetTz)"
 } elseif (-not $clashConfigExists) {
@@ -108,6 +123,11 @@ $result = [ordered]@{
     expected_timezone     = $TargetTz
     os                    = [System.Environment]::OSVersion.VersionString
     is_admin              = $isAdmin
+    installed_apps        = [ordered]@{
+        chrome             = $hasChrome
+        clash_verge        = $hasClashVerge
+        chrome_en_shortcut = $hasEnChromeShortcut
+    }
     timezone              = $tz
     ipv6_disabled_value   = $ipv6Val
     clash_config_rendered = $clashConfigExists
@@ -115,6 +135,7 @@ $result = [ordered]@{
     clash_port_owner      = $portOwner
     clash_port_conflict   = $portConflict
     firewall_rules_active = $fwActiveCount
+    can_skip              = @($canSkip)
     warnings              = @($warnings)
     next_action           = $nextAction
 }
