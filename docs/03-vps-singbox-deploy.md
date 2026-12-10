@@ -38,25 +38,23 @@ ssh root@<VPS_IP>
 
 ## 3. 一键拉取并部署 `sing-box`
 
-确认提示符已是 `root@...:~#` 后，直接复制以下 3 行命令一键拉取并运行：
+确认提示符已是 `root@...:~#` 后，直接复制以下 3 行命令拉取固定版本 `v1.4.0` 并运行：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/huoying1000/claude-sg-clean-setup/main/scripts/vps-deploy-singbox.sh -o vps-deploy-singbox.sh
+curl -fsSL https://raw.githubusercontent.com/huoying1000/claude-sg-clean-setup/v1.4.0/scripts/vps-deploy-singbox.sh -o vps-deploy-singbox.sh
 chmod +x vps-deploy-singbox.sh
 sudo ./vps-deploy-singbox.sh
 ```
 
-脚本 v1.3 内置多项新手防呆与运维能力：
-1. **防锁死 SSH + 整行粘贴拆解**：自动探测当前 SSH 端口并放行 UFW（即使非 22 端口也不会锁死）；直接整行粘贴代理商后台生成的 `IP:端口:用户名:密码` 即可自动拆分（保留密码中冒号，注意**不是你登录代理商官网的邮箱密码**）。
-2. **安全 JSON 生成与新版本兼容**：通过 `jq` 构造配置；若上游 SOCKS5 填写域名，自动生成 sing-box 1.12+ 新版 typed DNS schema (`type: "udp"`) 与 `route.default_domain_resolver`。
-3. **自动备份、回滚与防 SSH 断线丢失凭据**：
-   - 重启 `sing-box` 前会自动把连接信息保存到 `/root/sing-box-credentials.txt`（600 权限）；
-   - **重要现象说明**：如果你本机当前正开着 Clash TUN 通过这台 VPS 连接 SSH，重启 `sing-box` 瞬间可能会出现 `Connection reset` 断线——这属于正常现象，并非部署失败！重新 SSH 登录后运行以下命令即可验收并查看密码：
-     ```bash
-     ss -tlnp | grep sing-box
-     cat /root/sing-box-credentials.txt
-     ```
-4. **上游连通性当场实测**：部署完成后自动在 VPS 本机通过静态 ISP SOCKS5 请求 `https://api.anthropic.com/cdn-cgi/trace`，当场确认上游账密有效且 `loc=SG`。
+脚本 v1.4.0 内置事务级防护与运维能力：
+1. **托管所有权保护与文件锁**：仅修改/卸载带 `/etc/sing-box/.claude-sg-managed` 标记的配置，绝不误覆盖或误删服务器上已有其他服务。
+2. **先验上游再切换 + 失败全量回滚**：切换配置前先通过上游静态 ISP SOCKS5 实测 `api.anthropic.com/cdn-cgi/trace`，不通或非目标地区直接非零退出且不动现网；重启失败自动回滚配置、证书、凭据与本次新增的 UFW 规则。
+3. **不回显安全输入 + 默认关闭 9443**：整行粘贴 `IP:端口:用户名:密码` 隐藏不回显；首次安装默认不开启 `9443` 直出，`--update-isp` 默认继承原 9443 状态；有域名的进阶用户可通过 `--sni / --cert / --key` 接入受信任证书。
+4. **连接凭据与防 SSH 断线**：凭据安全写入 `/root/sing-box-credentials.txt`（600 权限，默认不回显明文密码）。若本机开着 Clash TUN 通过本 VPS 连 SSH，重启瞬间可能出现 `Connection reset` 断线，属正常现象，重连后执行：
+   ```bash
+   sudo ss -tlnp | grep sing-box
+   sudo cat /root/sing-box-credentials.txt
+   ```
 5. **后续幂等维护模式**（再次运行脚本会自动弹出菜单，或直接传参）：
    - `sudo ./vps-deploy-singbox.sh --update-isp`：仅更换上游静态 ISP 账密，**保留现有 Trojan 密码与证书**，电脑和手机端无需重配。
    - `sudo ./vps-deploy-singbox.sh --rotate-password`：仅轮换 Trojan 密码（凭据疑似泄露时使用）。

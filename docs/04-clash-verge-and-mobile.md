@@ -20,11 +20,11 @@
   2. 手机端 Shadowrocket 专用的 `trojan://` 链接（仅包含 443 / 8443）。
 - **手动替换方式**：复制 [`configs/clash-verge-sg.template.yaml`](../configs/clash-verge-sg.template.yaml) 为 `clash-verge-sg.yaml`，全局替换 `<VPS_IP>` 和 `<TROJAN_PASSWORD>`（注意删掉尖括号 `< >`）。
 
-### 为什么日常要开“规则模式 (Rule)”而不是“全局 (Global)”？
+### 为什么日常建议用“规则模式 (Rule)”而不是“全局 (Global)”？
 
-- 很多从机场过来的新手担心开“规则模式”会让 Claude 漏走直连。其实本模板的分流逻辑是：**仅直连局域网与明确的国内域名/IP（`LAN / private / cn`），阻断 QUIC (`UDP/443`) 防静态 ISP 丢包，最后一行是 `MATCH,Proxy` 兜底**——所有 Anthropic / Claude / CleanIP 及一切境外域名都会 100% 强制走新加坡代理，同时不影响国内网站速度。
-- 境外 DNS 强制附带 `#Proxy`（`https://1.1.1.1/dns-query#Proxy`），彻底杜绝本地运营商子网（ECS）暴露。
-- 故障转移：`Proxy` 默认选 `SG-Auto`（`fallback`），主端口 `443` 异常时自动切 `8443`（如果 VPS 部署时未开启 `9443`，测速时 `SG-VPS-Direct-9443` 显示超时属正常，直接忽略）。
+- 本模板的分流逻辑是：局域网私有段与 `geosite:cn / geoip:CN` 走直连，阻断境外 QUIC (`UDP/443`) 防止静态 ISP 不支持 UDP 导致卡顿，最后一行 `MATCH,Proxy` 兜底所有未匹配的境外域名（含 Anthropic / Claude / CleanIP）。
+- 境外 DNS 附带 `#Proxy`（`https://1.1.1.1/dns-query#Proxy`）以减少本地运营商子网（ECS）暴露；注意 Windows TUN 无法自动劫持发往本地网络的直连 DNS，需配合重启禁用 IPv6 与 `cleanip.io/claude` 实测确认。
+- 故障转移：`Proxy` 默认选 `SG-Auto`（`fallback`），主端口 `443` 异常时自动切 `8443`（两端口共用同一 VPS 与同一上游，仅应对单端口故障）。`render-clash-config.ps1` 默认不生成 `9443` 节点，仅在加 `-IncludeDirect9443` 时输出。
 
 ---
 

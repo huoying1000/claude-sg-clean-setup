@@ -12,5 +12,7 @@ echo [步骤 2/2] 创建桌面「Claude (SG Guarded)」无黑框快捷方式...
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0launch-claude-guarded.ps1" -InstallShortcut
 if errorlevel 1 (
     echo [ERROR] 桌面快捷方式创建失败，请查看上方报错信息。
+    pause
+    exit /b 1
 )
 pause

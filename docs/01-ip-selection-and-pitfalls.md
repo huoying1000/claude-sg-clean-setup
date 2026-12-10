@@ -30,10 +30,10 @@
 
 | 地区 | 服务商 | 套餐 / 类型 | ASN & 运营商 | CleanIP 综合分 | 邻居 / 信誉分 | Anthropic `loc` | Google 地区 | 实测日期 | 结论 | 备注 / 避坑说明 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **SG** | **Webshare** | Static Residential | `AS10753` Level 3 | 27~56 分 (C 级) | 差 | 机房/广播段 | - | 2026-Q4 | ❌ 避坑 | 新加坡池仅 9 个 IP，100% 机房广播段，不可用于 Claude |
-| **SG** | **IPRoyal** | Static Residential | 机房托管 ISP | 不保证 | 不保证 | - | - | 2026-Q4 | ❌ 避坑 | 客服确认属机房托管 ISP，不保家宽属性、不保退款且常缺货 |
-| **SG** | **丽萨主机 (LisaHost)** | 新加坡 ¥68 档 | 非大陆优化 BGP | 非双 ISP | - | - | - | 2026-Q4 | ❌ 避坑 | 非双 ISP 家宽且直连需中转（双 ISP 家宽仅在美国区） |
-| **SG** | **BeamIP** | Native Residential ISP (SOCKS5) | `AS9304` HGC | **83 分 (A 级)** | 邻居 100 / 信誉 92 | `SG` | `HK` (广播段) | 2026-Q4 | ✅ 跑通参考 | Claude Web/Desktop 全域名识别 `SG`；Google 地区需配合 9443 临时切换 |
+| **SG** | **Webshare** | Static Residential | `AS10753` Level 3 | 27~56 分 (C 级) | 差 | 机房/广播段 | - | 2026-12-01 | ❌ 避坑 | 新加坡池仅 9 个 IP，100% 机房广播段，不可用于 Claude |
+| **SG** | **IPRoyal** | Static Residential | 机房托管 ISP | 不保证 | 不保证 | - | - | 2026-12-01 | ❌ 避坑 | 客服确认属机房托管 ISP，不保家宽属性、不保退款且常缺货 |
+| **SG** | **丽萨主机 (LisaHost)** | 新加坡 ¥68 档 | 非大陆优化 BGP | 非双 ISP | - | - | - | 2026-12-01 | ❌ 避坑 | 非双 ISP 家宽且直连需中转（双 ISP 家宽仅在美国区） |
+| **SG** | **BeamIP** | Native Residential ISP (SOCKS5) | `AS9304` HGC | **83 分 (A 级)** | 邻居 100 / 信誉 92 | `SG` | `HK` (广播段) | 2026-12-05 | ✅ 跑通参考 | Claude 全域名识别 `SG`；Google 地区需配合 9443 临时切换 |
 
 ---
 

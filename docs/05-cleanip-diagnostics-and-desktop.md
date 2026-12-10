@@ -12,8 +12,8 @@
    - 检查输出中的 `ip=` 是否为你的**新加坡静态 ISP IP**（而非本地 IP 或 VPS IP）。
    - 检查 `loc=` 是否为 **`SG`**。
 2. **Claude 专项环境体检**：`https://cleanip.io/claude`
-   - 路线 A（中文 Windows 11 真机）达到 **95~96 分（0 异常）** 即可放心日常使用。
-   - 路线 B（VMware 英文 Windows 11）通常可达到更高分数。
+   - 用于排查时区、语言、DNS、WebRTC 与出口 IP 等技术指标（中文 Windows 11 真机常见仅剩中文字体提示，属正常环境特征）。
+   - **客观提醒**：第三方诊断分与 IP 地理标签**仅作技术排查参考，不代表官方账号安全或服务资格保证**；可用地区以 [Anthropic 官方支持地区政策](https://www.anthropic.com/legal/supported-regions) 为准。
 
 ---
 
