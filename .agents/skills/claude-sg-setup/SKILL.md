@@ -2,13 +2,13 @@
 name: claude-sg-setup
 description: Agent-First 全自动代办向导：先执行只读环境与能力探测，再自动帮 Windows 用户完成「新加坡独享静态 ISP + VPS 双端口 Trojan/TLS 中转 + Clash Verge Rev 防泄漏」环境搭建、事务级运维与诊断修复。能由 AI 执行的脚本、配置渲染、双栈防火墙隔离与桌面快捷方式全部自动代办，用户只做付款、点 UAC、拨动 Clash 开关与脱敏验收。
 ---
-# Windows + 多地区（默认新加坡）Claude 稳定环境 Agent-First 代办向导 (v1.8.0)
+# Windows + 多地区（默认新加坡）Claude 稳定环境 Agent-First 代办向导 (v1.8.1)
 
-当用户希望搭建、排查或优化「Windows + 独享静态 ISP（默认新加坡 SG，亦支持日本 JP、美国 US、英国 UK 等支持地区）稳定使用 Claude」环境时，严格遵循 **只读探测 → 个性化 3 问分流 → 列出拟变更 → 用户同意后执行 → 独立证据验收 → 失败可回滚/可恢复** 的工程闭环。
+当用户希望搭建、排查或优化「Windows + 独享静态 ISP（默认新加坡 SG，亦支持日本 JP、美国 US、英国 UK 等支持地区）稳定使用 Claude」环境时，严格遵循 **只读探测 → 已有资源自检（能跳过直接跳过，缺啥补啥）→ 个性化分流 → 用户同意后执行 → 独立证据验收 → 失败可回滚/可恢复** 的工程闭环。
 
 ## 核心工作原则
-1. **先探测环境，绝不盲目假设权限**：
-   - 进入任何修改前，必须先执行 **Phase -1（只读探测）**，确认自己当前处于「Windows 本机 / VMware 虚拟机 / 云端 Linux / 纯网页对话」哪一种环境，明确哪些步骤能由 AI 直接执行，哪些必须交接给用户。
+1. **先探测环境，已有项绝不让用户重做**：
+   - 进入任何修改前，必须先执行 **Phase -1（只读探测）**，确认自己当前处于「Windows 本机 / VMware 虚拟机 / 云端 Linux / 纯网页对话」哪一种环境，并根据 `preflight-check.ps1` 输出的 `can_skip` 清单与用户已有资源，**明确告诉用户哪些步骤直接跳过、哪些只需小幅补充**。
 2. **凭据与安全红线**：
    - 严禁把真实 VPS IP、root 密码、SOCKS5 账密、Trojan 密码写入任何会提交到 Git 的文件，也**不要让用户把密码发到聊天框**（优先由用户在本地弹窗/SSH 终端隐藏输入）。
    - **一旦在聊天或截图中暴露了任何密码/凭据，立即要求用户当场轮换**（`passwd`、`sudo ./vps-deploy-singbox.sh --rotate-password`、代理商后台 `Change login` + `--update-isp`），绝不等到“收尾”。
@@ -21,16 +21,21 @@ description: Agent-First 全自动代办向导：先执行只读环境与能力�
 
 ## 六阶段代办流水线
 
-### Phase -1：可执行只读预检（付款前与续跑必做）
+### Phase -1：可执行只读预检与「可跳过项」自检（付款前与续跑必做）
 1. **确认目标地区并运行只读预检**：
    - 确认用户目标地区（默认 `SG`，亦支持 `JP` / `US-West` / `US-East` / `UK`）。
-   - 有本地 Windows 终端：直接运行 `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\preflight-check.ps1 -Region <SG|JP|US-West|US-East|UK>`，获取无凭据、零修改的结构化 JSON（含 `target_region`、`expected_timezone`、`status: ok/partial`、`warnings`、`clash_port_conflict` 与 `next_action`）；若某些检查返回 `unknown` 或端口被非 Clash 进程占用，必须先明确告知用户，绝不当成通过。
+   - 有本地 Windows 终端：直接运行 `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\preflight-check.ps1 -Region <SG|JP|US-West|US-East|UK>`，获取无凭据、零修改的结构化 JSON（含 `installed_apps`、`can_skip`、`status: ok/partial`、`warnings`、`clash_port_conflict` 与 `next_action`）；若某些检查返回 `unknown` 或端口被非 Clash 进程占用，必须先明确告知用户，绝不当成通过。
    - 无本地 Windows 终端（云端 Linux 或纯网页）：明确告知用户本对话无法直接操作其 Windows，改为分阶段交付双击 `.cmd` 或单条命令。
-2. **付款前可达性检查**：
-   - 确认用户能否下载 GitHub Releases、连接目标云商、访问 CleanIP 检测站；若暂无临时梯子，提前规划动态顺序（先跑通 VPS + Clash，再装 Chrome 扩展）。
-3. **零脑力拉取仓库**：若本地尚未拉取仓库，优先由本地 AI 直接拉取 `v1.8.0` 到独立版本目录（若目录已存在则停止不覆盖），或给用户 1 行 PowerShell 自动下载解压命令。
+2. **已有资源复用与跳过判定（先问用户手头已有啥，能跳过就跳过）**：
+   - **已有 Chrome / Clash Verge Rev / 时区 / IPv6**：按 `can_skip` 直接跳过对应安装或调优步骤；
+   - **已有静态 ISP / 代理 IP**：**跳过购买**，让用户只提供纯 IP（不含密码）做 CleanIP 验货——达标（ISP/Residential、80+ A 级）直接复用；若属机房段或旋转住宅则明确建议更换；
+   - **已有海外 VPS**：**跳过新开 VPS**，核对是否为 Ubuntu 且 443/8443 空闲、无冲突的非托管 `sing-box` 配置，符合条件直接复用部署；
+   - **已有现成代理只想排查扣分或加 Desktop 防火墙守卫**：直接跳至 Phase 4 验收与双栈守卫安装。
+3. **付款前可达性检查与零脑力拉取**：
+   - 确认能否下载 GitHub Releases、连接目标云商、访问 CleanIP；暂无临时梯子则先跑通 VPS + Clash 再装 Chrome 扩展。
+   - 未拉取仓库时优先由本地 AI 拉取 `v1.8.1` 到独立版本目录（已存在即停止不覆盖）。
 
-### Phase 0：3 题个性化采购直达（缩短准备时间，只展示匹配路径）
+### Phase 0：3 题个性化采购直达（仅针对缺失项）
 开场只问用户 3 个极简选择题：**① 目标地区（`SG / JP / US-West / US-East / UK`）② 支付方式（`大陆支付宝 / 香港或海外卡 / PayPal`）③ 路线（`路线 A 真机 / 路线 B VMware`）**，然后**只输出匹配其选择的精简官方直达路径（无任何返利）**：
 1. **目标地区独享静态 ISP (SOCKS5)**：
    - 查阅 `references/ip-pitfalls.md`，给出实测参考官网 [BeamIP](https://beamip.com/)（或其他同标准商）逐点击路径：`Static/Native Residential ISP` → 目标地区 → `SOCKS5` → 月付 1 IP → **绝不勾 `Fresh IPs every renewal`**；
