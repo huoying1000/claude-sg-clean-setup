@@ -1,0 +1,90 @@
+name: 提交静态 ISP 实测报告 (ISP Benchmark)
+description: 分享你在新加坡或其他地区实测过的独享静态 ISP 代理，帮助社区共建避坑榜与推荐榜
+title: "[ISP 实测] <地区> - <服务商名称> (<结论：推荐/避坑>)"
+labels: ["isp-benchmark"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢你为社区贡献静态 ISP 实测数据！
+        **安全提醒：严禁在下方填写完整真实 IP、SOCKS5 用户名/密码或订单隐私截图。**
+
+  - type: dropdown
+    id: region
+    attributes:
+      label: 节点地区
+      options:
+        - SG (新加坡)
+        - JP (日本)
+        - US (美国)
+        - UK (英国)
+        - 其他地区
+    validations:
+      required: true
+
+  - type: input
+    id: provider
+    attributes:
+      label: 服务商与套餐名称
+      placeholder: 例如：BeamIP - Singapore Native Residential ISP (SOCKS5)
+    validations:
+      required: true
+
+  - type: input
+    id: asn
+    attributes:
+      label: ASN 与运营商名称
+      placeholder: 例如：AS9304 HGC / AS10753 Level 3
+    validations:
+      required: true
+
+  - type: input
+    id: cleanip_score
+    attributes:
+      label: CleanIP 实测评分（residential-ip-check / ip-risk-check）
+      placeholder: 例如：综合 83 分 (A 级)，邻居号段 100 分，信誉 92 分
+    validations:
+      required: true
+
+  - type: input
+    id: trace_loc
+    attributes:
+      label: Anthropic 与 Google 地区识别
+      placeholder: 例如：Anthropic trace loc=SG；Google 显示 HK（广播段）
+    validations:
+      required: true
+
+  - type: input
+    id: test_date
+    attributes:
+      label: 实测日期
+      placeholder: 例如：2026-12-10
+    validations:
+      required: true
+
+  - type: dropdown
+    id: verdict
+    attributes:
+      label: 实测结论
+      options:
+        - "✅ 推荐 / 实测跑通"
+        - "⚠️ 谨慎 / 有明显限制"
+        - "❌ 避坑 / 不达标"
+    validations:
+      required: true
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: 详细体验、退款政策与避坑说明
+      placeholder: 请描述实际使用 Claude Web / Desktop 的稳定性、是否支持退款、是否常缺货等（勿贴推广返利链接）
+
+  - type: checkboxes
+    id: sanitization
+    attributes:
+      label: 脱敏与中立性确认
+      options:
+        - label: 我确认已删除或打码所有真实 IP、账号密码及个人隐私信息
+          required: true
+        - label: 我确认本报告基于真实实测，且不包含任何推广返利链接
+          required: true

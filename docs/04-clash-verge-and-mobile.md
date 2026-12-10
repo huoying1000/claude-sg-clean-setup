@@ -4,13 +4,12 @@
 
 ---
 
-## 1. 准备本地配置文件
+## 1. 一键生成本地配置文件（免手动改 YAML）
 
-1. 复制仓库中的模板文件 `configs/clash-verge-sg.template.yaml`，另存为本地文件（例如 `clash-verge-sg.yaml`）。
-   - 注意：`.gitignore` 已忽略 `configs/*.yaml`，但仍请确保**不要把含真实密码的文件提交到 Git**。
-2. 用记事本或 VS Code 打开 `clash-verge-sg.yaml`，全局替换两处占位符：
-   - `<VPS_IP>` → 你的新加坡 VPS 公网 IPv4
-   - `<TROJAN_PASSWORD>` → 上一步脚本生成的 Trojan 密码
+- **新手推荐方式**：直接双击 [`scripts/2-render-clash-config.cmd`](../scripts/2-render-clash-config.cmd)，按提示依次粘贴 `<VPS_IP>` 与 `<TROJAN_PASSWORD>`，脚本会自动校验格式并生成：
+  1. `configs/clash-verge-sg.yaml`（已被 `.gitignore` 忽略，不会误提交到 Git）；
+  2. 手机端 Shadowrocket 专用的 `trojan://` 链接（仅包含 443 / 8443）。
+- **手动方式**：复制 [`configs/clash-verge-sg.template.yaml`](../configs/clash-verge-sg.template.yaml) 为 `clash-verge-sg.yaml`，全局替换 `<VPS_IP>` 和 `<TROJAN_PASSWORD>`（注意删掉尖括号 `< >`）。
 
 ### 模板核心防泄漏机制说明
 
@@ -26,14 +25,24 @@
 
 ## 2. Clash Verge Rev 关键开关
 
-1. 打开 Clash Verge Rev → **订阅（Profiles）** → 导入你刚编辑好的 `clash-verge-sg.yaml` 并选中激活。
+1. 打开 Clash Verge Rev → **订阅（Profiles）** → 导入刚生成的 `clash-verge-sg.yaml` 并选中激活。
 2. 在 **代理（Proxies）** 页面确认：
    - 模式为 **规则（Rule）**
    - `Proxy` 分组选中 **`SG-Auto`**
 3. 在 **设置（Settings）** 页面依次开启：
    - **系统代理（System Proxy）**：开
-   - **服务模式（Service Mode）**：先点击右侧小盾牌安装服务模式（需管理员权限），图标变绿后再开启
+   - **服务模式（Service Mode）**：点击右侧小盾牌安装服务模式（需管理员权限），图标变绿后再开启
    - **虚拟网卡模式（TUN Mode）**：开
+
+### 新手高频卡点排错
+
+- **卡点 A：Service Mode 安装失败 / 图标一直灰或红**
+  1. 常见原因是被 Windows Defender / 火绒 / 360 拦截了 `clash-verge-service.exe`，请先将 Clash Verge 安装目录加入杀软白名单；
+  2. 彻底退出 Clash Verge Rev，右键图标选择 **「以管理员身份运行」**，在设置页点击卸载服务模式后再重新安装；
+  3. 按 `Win+R` 输入 `services.msc`，确认 `Clash Verge Service` 状态为「正在运行」。
+- **卡点 B：开启 TUN 模式后断网，或 WSL2 / Docker / 公司 VPN 冲突**
+  1. 若电脑同时开启了 Tailscale、ZeroTier、公司 SSL VPN 或雷电/MuMu 模拟器，建议先关闭其他 VPN 避免虚拟网卡路由冲突；
+  2. 若开启 TUN 后 WSL2 / Docker / 局域网无法访问，可在 Clash 配置 `tun:` 下添加 `route-exclude-address:` 排除对应内网段（如 `172.16.0.0/12`、`192.168.0.0/16`）。
 
 ---
 
@@ -58,15 +67,14 @@
 ## 5. 手机端同步配置
 
 ### Android（推荐：Clash Meta for Android）
-- 将同一份 `clash-verge-sg.yaml` 传输到手机，在 **Clash Meta for Android** 中选择「从本地文件导入」即可直接使用，无需重新编写规则。
+- 将同一份 `clash-verge-sg.yaml` 传输到手机，在 **Clash Meta for Android** 中选择「从本地文件导入」即可直接使用。
 
 ### iPhone / iPad（iOS）
 - **方案 1（Stash，推荐）**：直接导入同一份 `clash-verge-sg.yaml` 配置文件，完整保留 `SG-Auto` 故障转移与 DNS `#Proxy` 策略。
-- **方案 2（Shadowrocket 小火箭）**：手动添加 Trojan 节点或导入 Trojan 链接：
-  ```text
-  trojan://<TROJAN_PASSWORD>@<VPS_IP>:443?sni=www.cloudflare.com&allowInsecure=1#SG-ISP-443
-  ```
-  - **关键提醒**：由于 VPS 使用的是自签 TLS 证书，在 Shadowrocket 节点编辑页中**务必开启 `Allow Insecure`（允许不安全证书）**，否则握手会直接失败。
+- **方案 2（Shadowrocket 小火箭）**：直接导入 `2-render-clash-config.cmd` 输出的 `443` / `8443` Trojan 链接：
+  - **关键提醒 1**：自签 TLS 证书节点**务必开启 `Allow Insecure`（允许不安全证书）**，否则握手会直接失败。
+  - **关键提醒 2**：**严禁把 `9443` 直出节点加入 Shadowrocket 自动测速组（url-test）**，否则手机会因机房直出延迟更低而自动切到 VPS 机房 IP 登录 Claude，触发风控！
+  - **关键提醒 3**：建议在手机端代理设置中关闭 IPv6，避免蜂窝网络通过 IPv6 泄漏真实出口。
 
 ---
 

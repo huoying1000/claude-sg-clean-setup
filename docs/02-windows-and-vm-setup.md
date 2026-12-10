@@ -13,13 +13,13 @@
 
 ## 路线 A：Windows 11 真机调优
 
-### 1. 一键调优时区与全局禁用 IPv6
+### 1. 一键调优时区与全局禁用 IPv6（双击即可）
 
-以**管理员身份**打开 PowerShell，运行本仓库提供的脚本：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\win-env-tune.ps1
-```
+- **新手推荐方式**：直接双击 [`scripts/1-win-env-tune.cmd`](../scripts/1-win-env-tune.cmd)，在弹出的管理员 UAC 提示中点 **「是」** 即可自动完成。
+- **命令行方式**（会自动触发 UAC 提权）：
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\scripts\win-env-tune.ps1
+  ```
 
 脚本会自动完成以下两项操作：
 1. **切换系统时区为新加坡**：`tzutil /s "Singapore Standard Time"`
@@ -76,4 +76,4 @@ powershell -ExecutionPolicy Bypass -File .\scripts\win-env-tune.ps1
 
 ## 下一步
 
-本地/虚拟机环境准备就绪后，进入 [03. 新加坡中转 VPS 与 sing-box 部署](03-vps-singbox-deploy.md)。
+确认系统时区已是新加坡并已重启电脑后，进入 [03. 新加坡中转 VPS 与 sing-box 部署](03-vps-singbox-deploy.md)。

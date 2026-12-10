@@ -33,40 +33,38 @@ ssh root@<VPS_IP>
 
 ---
 
-## 3. 一键部署 sing-box（双端口 + 可选原生直出）
+## 3. 一键部署与幂等维护 `sing-box`
 
-登录 VPS 后，上传或拉取本仓库中的 `scripts/vps-deploy-singbox.sh` 并运行：
+登录 VPS 后，上传或下载 [`scripts/vps-deploy-singbox.sh`](../scripts/vps-deploy-singbox.sh) 并运行：
 
 ```bash
 chmod +x vps-deploy-singbox.sh
 sudo ./vps-deploy-singbox.sh
 ```
 
-脚本会以交互方式引导你输入静态 ISP SOCKS5 信息，并自动完成以下配置：
-
-1. 安装 `sing-box` 官方二进制与 systemd 服务。
-2. 生成免域名自签 TLS 证书（伪装 SNI：`www.cloudflare.com`）与强随机 Trojan 密码。
-3. 配置 **3 个入口（含 1 个可选）**：
-   - **443 端口（主）**：Trojan + TLS → 转发至新加坡静态 ISP SOCKS5。
-   - **8443 端口（备）**：Trojan + TLS → 转发至新加坡静态 ISP SOCKS5（443 异常时由 Clash 自动切换）。
-   - **9443 端口（可选）**：Trojan + TLS → VPS 原生新加坡直出（用于临时处理 HGC 广播段在 Google 被识别为香港的问题）。
-4. 使用 `ufw` 自动放行 SSH（22）及对应 Trojan 端口。
-5. 运行 `sing-box check -c /etc/sing-box/config.json` 校验配置，启动服务并验证 `systemctl is-active sing-box` 为 `active`。
+脚本 v1.1 支持以下安全与维护能力：
+1. **自动依赖与端口冲突预检**：安装 `sing-box` 与 `jq`，部署前自动检测 `443 / 8443 / 9443` 是否被 nginx/caddy 占用。
+2. **安全 JSON 生成与新版本兼容**：通过 `jq` 构造配置（密码含特殊符号也不会损坏 JSON）；若上游 SOCKS5 填写域名，自动配置 `dns` 与 `route.default_domain_resolver`（兼容 sing-box 1.12+）。
+3. **自动备份与失败回滚**：覆盖 `/etc/sing-box/config.json` 前自动备份，若 `sing-box check` 或重启失败会自动回滚。
+4. **上游连通性当场实测**：部署完成后自动在 VPS 本机通过静态 ISP SOCKS5 请求 `https://api.anthropic.com/cdn-cgi/trace`，当场确认上游账密有效且 `loc=SG`。
+5. **后续幂等维护模式**（再次运行脚本会自动弹出菜单，或直接传参）：
+   - `sudo ./vps-deploy-singbox.sh --update-isp`：仅更换上游静态 ISP 账密，**保留现有 Trojan 密码与证书**，电脑和手机端无需重配。
+   - `sudo ./vps-deploy-singbox.sh --rotate-password`：仅轮换 Trojan 密码（凭据疑似泄露时使用）。
+   - `sudo ./vps-deploy-singbox.sh --uninstall`：停止服务并清理配置。
 
 ---
 
-## 4. 部署完成后的自检与安全提醒
+## 4. 关键必查：云商安全组 / 外部防火墙放行
 
-- 脚本结束时会输出你的 `<VPS_IP>`、`<TROJAN_PASSWORD>` 和端口清单，请妥善保存到本地密码管理器，**切勿粘贴到公开聊天或提交到 Git**。
-- 可随时在 VPS 上查看运行状态与日志：
-  ```bash
-  systemctl status sing-box --no-pager
-  journalctl -u sing-box -n 30 --no-pager
-  ```
-- 如果你曾在排查过程中误泄露过 VPS root 密码，请立即执行 `passwd` 修改。
+脚本已自动在 Ubuntu 系统内配置好 `ufw` 放行，但**阿里云、腾讯云、AWS Lightsail、Oracle Cloud、Vultr、DigitalOcean 等云商控制台通常还有一层外部安全组（Security Group / Firewall）**。
+
+如果后续 Clash 测试全部超时，请第一时间登录云商控制台，放行以下 **入站（Inbound）TCP 端口**：
+- `TCP 443`（主）
+- `TCP 8443`（备）
+- `TCP 9443`（如启用了原生新加坡直出）
 
 ---
 
 ## 下一步
 
-拿到 `<VPS_IP>` 与 `<TROJAN_PASSWORD>` 后，进入 [04. Clash Verge Rev 防泄漏配置与手机端同步](04-clash-verge-and-mobile.md)。
+确认 `sing-box` 状态为 `active` 且上游实测返回 `loc=SG` 后，进入 [04. Clash Verge Rev 防泄漏配置与手机端同步](04-clash-verge-and-mobile.md)。

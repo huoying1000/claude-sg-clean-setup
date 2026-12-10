@@ -4,6 +4,10 @@ configs/*.yml
 !configs/*.template.yaml
 !configs/*.template.yml
 
+# Local script settings containing personal ISP IP or paths
+scripts/*.local.json
+*.local.json
+
 # Local sing-box configs, keys, and certificates
 *.key
 *.pem

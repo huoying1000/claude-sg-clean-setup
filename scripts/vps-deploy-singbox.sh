@@ -1,213 +1,380 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# vps-deploy-singbox.sh
-# Ubuntu 24.04 LTS 一键交互式部署 sing-box（双端口 Trojan+TLS 转发至静态 ISP）
-# - 443  (主) -> 新加坡独享静态 ISP (SOCKS5)
-# - 8443 (备) -> 新加坡独享静态 ISP (SOCKS5)
-# - 9443 (可选) -> VPS 原生新加坡直出（用于 Google 地区临时切换）
+# vps-deploy-singbox.sh (v1.1)
+# Ubuntu 24.04 LTS 幂等交互式部署 & 维护 sing-box（双端口 Trojan+TLS 转发至静态 ISP）
+#
+# 功能亮点：
+# - 幂等维护：支持 --install / --update-isp / --rotate-password / --uninstall
+# - 安全生成：使用 jq 构造 JSON，彻底避免密码特殊字符导致语法破坏
+# - 故障自愈：写入前自动备份，sing-box check 失败自动回滚旧配置
+# - 兼容新版：支持 sing-box 1.11 / 1.12+（域名上游自动配置 default_domain_resolver）
+# - 端口预检：自动检查 443/8443/9443 端口占用并提示
+# - 上游自检：部署后本机通过 SOCKS5 实测 api.anthropic.com/cdn-cgi/trace
 # ==============================================================================
 
 set -euo pipefail
+
+CONFIG_FILE="/etc/sing-box/config.json"
+CERT_DIR="/etc/sing-box/certs"
+CERT_FILE="${CERT_DIR}/cert.pem"
+KEY_FILE="${CERT_DIR}/private.key"
+SNI_HOST="www.cloudflare.com"
+
+MODE="auto"
+if [[ $# -gt 0 ]]; then
+  case "$1" in
+    --install) MODE="install" ;;
+    --update-isp) MODE="update-isp" ;;
+    --rotate-password) MODE="rotate-password" ;;
+    --uninstall) MODE="uninstall" ;;
+    -h|--help)
+      echo "用法: sudo bash $0 [--install | --update-isp | --rotate-password | --uninstall]"
+      exit 0
+      ;;
+    *)
+      echo "[ERROR] 未知参数: $1"
+      echo "用法: sudo bash $0 [--install | --update-isp | --rotate-password | --uninstall]"
+      exit 1
+      ;;
+  esac
+fi
 
 if [[ "${EUID}" -ne 0 ]]; then
   echo "[ERROR] 请使用 root 或 sudo 运行本脚本：sudo bash $0"
   exit 1
 fi
 
-echo "============================================================"
-echo "  sing-box 新加坡双端口 Trojan+TLS 中转一键部署脚本"
-echo "============================================================"
-echo ""
-
-# 1. 交互式收集静态 ISP SOCKS5 参数
-read -rp "请输入静态 ISP 的 SOCKS5 服务器 IP 或域名: " ISP_HOST
-read -rp "请输入静态 ISP 的 SOCKS5 端口 (例如 1080): " ISP_PORT
-read -rp "请输入静态 ISP 的 SOCKS5 用户名 (无认证可直接回车): " ISP_USER
-read -rsp "请输入静态 ISP 的 SOCKS5 密码 (输入不可见，无认证可直接回车): " ISP_PASS
-echo ""
-read -rp "是否启用 9443 端口作为 VPS 原生新加坡直出？[Y/n]: " ENABLE_DIRECT
-ENABLE_DIRECT="${ENABLE_DIRECT:-Y}"
-
-if [[ -z "${ISP_HOST}" || -z "${ISP_PORT}" ]]; then
-  echo "[ERROR] SOCKS5 服务器地址与端口不能为空。"
-  exit 1
-fi
-
-if ! [[ "${ISP_PORT}" =~ ^[0-9]+$ ]] || (( ISP_PORT < 1 || ISP_PORT > 65535 )); then
-  echo "[ERROR] SOCKS5 端口无效：${ISP_PORT}"
-  exit 1
-fi
-
-# 2. 安装基础依赖与 sing-box
-echo "[1/5] 安装基础依赖与 sing-box..."
-apt-get update -y
-apt-get install -y curl openssl ufw ca-certificates
-
-if ! command -v sing-box >/dev/null 2>&1; then
-  curl -fsSL https://sing-box.app/deb-install.sh | bash
-fi
-
-# 3. 生成自签 TLS 证书与随机 Trojan 密码
-echo "[2/5] 生成免域名自签 TLS 证书与随机密码..."
-CERT_DIR="/etc/sing-box/certs"
-mkdir -p "${CERT_DIR}"
-
-openssl req -x509 -nodes -newkey ec:<(openssl ecparam -name prime256v1) \
-  -keyout "${CERT_DIR}/private.key" \
-  -out "${CERT_DIR}/cert.pem" \
-  -days 3650 \
-  -subj "/CN=www.cloudflare.com" >/dev/null 2>&1
-
-chmod 600 "${CERT_DIR}/private.key"
-chmod 644 "${CERT_DIR}/cert.pem"
-
-TROJAN_PASSWORD="$(openssl rand -hex 16)"
-
-# 4. 生成 /etc/sing-box/config.json
-echo "[3/5] 写入 /etc/sing-box/config.json..."
-mkdir -p /etc/sing-box
-
-SOCKS_AUTH_BLOCK=""
-if [[ -n "${ISP_USER}" ]]; then
-  SOCKS_AUTH_BLOCK=",
-      \"username\": \"${ISP_USER}\",
-      \"password\": \"${ISP_PASS}\""
-fi
-
-DIRECT_INBOUND_BLOCK=""
-DIRECT_RULE_BLOCK=""
-if [[ "${ENABLE_DIRECT}" =~ ^[Yy]$ ]]; then
-  DIRECT_INBOUND_BLOCK=",
-    {
-      \"type\": \"trojan\",
-      \"tag\": \"trojan-direct-9443\",
-      \"listen\": \"0.0.0.0\",
-      \"listen_port\": 9443,
-      \"users\": [
-        {
-          \"name\": \"sg-direct\",
-          \"password\": \"${TROJAN_PASSWORD}\"
-        }
-      ],
-      \"tls\": {
-        \"enabled\": true,
-        \"server_name\": \"www.cloudflare.com\",
-        \"certificate_path\": \"${CERT_DIR}/cert.pem\",
-        \"key_path\": \"${CERT_DIR}/private.key\"
-      }
-    }"
-  DIRECT_RULE_BLOCK="
-      {
-        \"inbound\": [\"trojan-direct-9443\"],
-        \"outbound\": \"direct-out\"
-      },"
-fi
-
-cat > /etc/sing-box/config.json <<EOF
-{
-  "log": {
-    "level": "warn",
-    "timestamp": true
-  },
-  "inbounds": [
-    {
-      "type": "trojan",
-      "tag": "trojan-isp-443",
-      "listen": "0.0.0.0",
-      "listen_port": 443,
-      "users": [
-        {
-          "name": "sg-isp",
-          "password": "${TROJAN_PASSWORD}"
-        }
-      ],
-      "tls": {
-        "enabled": true,
-        "server_name": "www.cloudflare.com",
-        "certificate_path": "${CERT_DIR}/cert.pem",
-        "key_path": "${CERT_DIR}/private.key"
-      }
-    },
-    {
-      "type": "trojan",
-      "tag": "trojan-isp-8443",
-      "listen": "0.0.0.0",
-      "listen_port": 8443,
-      "users": [
-        {
-          "name": "sg-isp",
-          "password": "${TROJAN_PASSWORD}"
-        }
-      ],
-      "tls": {
-        "enabled": true,
-        "server_name": "www.cloudflare.com",
-        "certificate_path": "${CERT_DIR}/cert.pem",
-        "key_path": "${CERT_DIR}/private.key"
-      }
-    }${DIRECT_INBOUND_BLOCK}
-  ],
-  "outbounds": [
-    {
-      "type": "socks",
-      "tag": "isp-socks-out",
-      "server": "${ISP_HOST}",
-      "server_port": ${ISP_PORT},
-      "version": "5"${SOCKS_AUTH_BLOCK}
-    },
-    {
-      "type": "direct",
-      "tag": "direct-out"
-    }
-  ],
-  "route": {
-    "rules": [${DIRECT_RULE_BLOCK}
-      {
-        "inbound": ["trojan-isp-443", "trojan-isp-8443"],
-        "outbound": "isp-socks-out"
-      }
-    ],
-    "final": "isp-socks-out"
-  }
+is_ipv4() {
+  local ip="$1"
+  [[ "${ip}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]
 }
-EOF
 
-# 5. 校验配置、放行 UFW 防火墙并启动服务
-echo "[4/5] 校验 sing-box 配置并配置 UFW 防火墙..."
-sing-box check -c /etc/sing-box/config.json
+check_port_conflict() {
+  local port="$1"
+  local conflict
+  conflict="$(ss -tulpn 2>/dev/null | awk -v p=":${port}" '$5 ~ p"$" && $0 !~ /sing-box/' || true)"
+  if [[ -n "${conflict}" ]]; then
+    echo "[WARN] 检测到端口 ${port} 已被其他进程占用："
+    echo "${conflict}"
+    echo "[ERROR] 请先停止占用端口 ${port} 的服务（如 nginx/caddy/apache2）后再重试。"
+    exit 1
+  fi
+}
 
-ufw allow 22/tcp >/dev/null
-ufw allow 443/tcp >/dev/null
-ufw allow 8443/tcp >/dev/null
-if [[ "${ENABLE_DIRECT}" =~ ^[Yy]$ ]]; then
-  ufw allow 9443/tcp >/dev/null
+ensure_dependencies() {
+  echo "[*] 检查并安装基础依赖 (curl, openssl, jq, ufw, ca-certificates)..."
+  apt-get update -y >/dev/null
+  apt-get install -y curl openssl jq ufw ca-certificates iproute2 >/dev/null
+
+  if ! command -v sing-box >/dev/null 2>&1; then
+    echo "[*] 安装官方 sing-box..."
+    curl -fsSL https://sing-box.app/deb-install.sh | bash
+  fi
+  echo "[*] 当前 sing-box 版本: $(sing-box version 2>/dev/null | head -n 1 || echo 'unknown')"
+}
+
+ensure_certs() {
+  local force_regen="${1:-false}"
+  mkdir -p "${CERT_DIR}"
+  if [[ "${force_regen}" == "true" || ! -f "${CERT_FILE}" || ! -f "${KEY_FILE}" ]]; then
+    echo "[*] 生成免域名自签 TLS 证书 (SNI: ${SNI_HOST})..."
+    openssl req -x509 -nodes -newkey ec:<(openssl ecparam -name prime256v1) \
+      -keyout "${KEY_FILE}" \
+      -out "${CERT_FILE}" \
+      -days 3650 \
+      -subj "/CN=${SNI_HOST}" >/dev/null 2>&1
+    chmod 600 "${KEY_FILE}"
+    chmod 644 "${CERT_FILE}"
+  else
+    echo "[*] 复用已有自签 TLS 证书 (${CERT_FILE})。"
+  fi
+}
+
+prompt_isp_info() {
+  read -rp "请输入静态 ISP 的 SOCKS5 服务器 IP 或域名: " ISP_HOST
+  read -rp "请输入静态 ISP 的 SOCKS5 端口 (例如 1080): " ISP_PORT
+  read -rp "请输入静态 ISP 的 SOCKS5 用户名 (无认证可直接回车): " ISP_USER
+  read -rsp "请输入静态 ISP 的 SOCKS5 密码 (输入不可见，无认证可直接回车): " ISP_PASS
+  echo ""
+  read -rp "是否启用 9443 端口作为 VPS 原生新加坡直出？[Y/n]: " ENABLE_DIRECT
+  ENABLE_DIRECT="${ENABLE_DIRECT:-Y}"
+
+  ISP_HOST="$(echo -n "${ISP_HOST}" | tr -d '[:space:]')"
+  if [[ -z "${ISP_HOST}" || -z "${ISP_PORT}" ]]; then
+    echo "[ERROR] SOCKS5 服务器地址与端口不能为空。"
+    exit 1
+  fi
+  if ! [[ "${ISP_PORT}" =~ ^[0-9]+$ ]] || (( ISP_PORT < 1 || ISP_PORT > 65535 )); then
+    echo "[ERROR] SOCKS5 端口无效：${ISP_PORT}"
+    exit 1
+  fi
+}
+
+generate_and_apply_config() {
+  local trojan_pass="$1"
+  local isp_host="$2"
+  local isp_port="$3"
+  local isp_user="$4"
+  local isp_pass="$5"
+  local enable_direct="$6"
+
+  check_port_conflict 443
+  check_port_conflict 8443
+  if [[ "${enable_direct}" =~ ^[Yy]$ ]]; then
+    check_port_conflict 9443
+  fi
+
+  local use_domain_resolver="false"
+  if ! is_ipv4 "${isp_host}"; then
+    use_domain_resolver="true"
+  fi
+
+  local tmp_cfg
+  tmp_cfg="$(mktemp /tmp/sing-box-config.XXXXXX.json)"
+
+  jq -n \
+    --arg pass "${trojan_pass}" \
+    --arg sni "${SNI_HOST}" \
+    --arg cert "${CERT_FILE}" \
+    --arg key "${KEY_FILE}" \
+    --arg isp_host "${isp_host}" \
+    --argjson isp_port "${isp_port}" \
+    --arg isp_user "${isp_user}" \
+    --arg isp_pass "${isp_pass}" \
+    --argjson enable_direct "$( [[ "${enable_direct}" =~ ^[Yy]$ ]] && echo true || echo false )" \
+    --argjson need_dns "$( [[ "${use_domain_resolver}" == "true" ]] && echo true || echo false )" \
+    '
+    def trojan_inbound($tag; $port; $uname):
+      {
+        type: "trojan",
+        tag: $tag,
+        listen: "0.0.0.0",
+        listen_port: $port,
+        users: [{ name: $uname, password: $pass }],
+        tls: {
+          enabled: true,
+          server_name: $sni,
+          certificate_path: $cert,
+          key_path: $key
+        }
+      };
+
+    def socks_outbound:
+      {
+        type: "socks",
+        tag: "isp-socks-out",
+        server: $isp_host,
+        server_port: $isp_port,
+        version: "5"
+      }
+      + (if ($isp_user | length) > 0 then { username: $isp_user, password: $isp_pass } else {} end);
+
+    {
+      log: { level: "warn", timestamp: true }
+    }
+    + (if $need_dns then {
+        dns: {
+          servers: [
+            { tag: "cf-dns", address: "1.1.1.1", detour: "direct-out" }
+          ],
+          strategy: "ipv4_only"
+        }
+      } else {} end)
+    + {
+      inbounds: (
+        [
+          trojan_inbound("trojan-isp-443"; 443; "sg-isp"),
+          trojan_inbound("trojan-isp-8443"; 8443; "sg-isp")
+        ]
+        + (if $enable_direct then [trojan_inbound("trojan-direct-9443"; 9443; "sg-direct")] else [] end)
+      ),
+      outbounds: [
+        socks_outbound,
+        { type: "direct", tag: "direct-out" }
+      ],
+      route: (
+        {
+          rules: (
+            (if $enable_direct then [{ inbound: ["trojan-direct-9443"], outbound: "direct-out" }] else [] end)
+            + [{ inbound: ["trojan-isp-443", "trojan-isp-8443"], outbound: "isp-socks-out" }]
+          ),
+          final: "isp-socks-out"
+        }
+        + (if $need_dns then { default_domain_resolver: "cf-dns" } else {} end)
+      )
+    }
+    ' > "${tmp_cfg}"
+
+  echo "[*] 校验新生成的 sing-box 配置..."
+  if ! sing-box check -c "${tmp_cfg}"; then
+    rm -f "${tmp_cfg}"
+    echo "[ERROR] sing-box 配置校验失败，已中止且未改动现有配置。"
+    exit 1
+  fi
+
+  mkdir -p /etc/sing-box
+  local backup_file=""
+  if [[ -f "${CONFIG_FILE}" ]]; then
+    backup_file="${CONFIG_FILE}.bak.$(date +%Y%m%d%H%M%S)"
+    cp "${CONFIG_FILE}" "${backup_file}"
+    echo "[*] 已备份原配置至 ${backup_file}"
+  fi
+
+  mv "${tmp_cfg}" "${CONFIG_FILE}"
+  chmod 600 "${CONFIG_FILE}"
+
+  echo "[*] 配置 UFW 防火墙规则..."
+  ufw allow 22/tcp >/dev/null
+  ufw allow 443/tcp >/dev/null
+  ufw allow 8443/tcp >/dev/null
+  if [[ "${enable_direct}" =~ ^[Yy]$ ]]; then
+    ufw allow 9443/tcp >/dev/null
+  fi
+  ufw --force enable >/dev/null
+
+  echo "[*] 重启并校验 sing-box 服务..."
+  systemctl enable sing-box >/dev/null
+  if ! systemctl restart sing-box || [[ "$(systemctl is-active sing-box || true)" != "active" ]]; then
+    echo "[ERROR] sing-box 启动失败！"
+    if [[ -n "${backup_file}" && -f "${backup_file}" ]]; then
+      echo "[*] 正在自动回滚至备份配置 ${backup_file}..."
+      cp "${backup_file}" "${CONFIG_FILE}"
+      systemctl restart sing-box || true
+    fi
+    journalctl -u sing-box -n 25 --no-pager || true
+    exit 1
+  fi
+}
+
+verify_upstream_socks() {
+  local isp_host="$1"
+  local isp_port="$2"
+  local isp_user="$3"
+  local isp_pass="$4"
+
+  echo "[*] 正在通过上游静态 ISP SOCKS5 实测 Anthropic 连通性..."
+  local curl_args=(-4 -fsS --max-time 12 --socks5-hostname "${isp_host}:${isp_port}")
+  if [[ -n "${isp_user}" ]]; then
+    curl_args+=(--proxy-user "${isp_user}:${isp_pass}")
+  fi
+
+  local trace_out
+  if trace_out="$(curl "${curl_args[@]}" "https://api.anthropic.com/cdn-cgi/trace" 2>&1)"; then
+    local loc ip_val
+    loc="$(echo "${trace_out}" | awk -F= '$1=="loc"{print $2}')"
+    ip_val="$(echo "${trace_out}" | awk -F= '$1=="ip"{print $2}')"
+    echo "[OK] 上游静态 ISP 实测连通成功！Anthropic 识别地区: loc=${loc:-unknown} (出口 IP 已连通)"
+    if [[ "${loc}" != "SG" ]]; then
+      echo "[WARN] 注意：Anthropic 返回的地区为 '${loc}' 而非 'SG'，请确认静态 ISP 归属地。"
+    fi
+  else
+    echo "[WARN] 上游 SOCKS5 连通性测试失败，请检查静态 ISP 账密、端口或白名单设置。"
+    echo "       （sing-box 服务已启动，但若上游不通，客户端将无法访问 Claude）"
+  fi
+}
+
+do_uninstall() {
+  read -rp "确认要卸载 sing-box 配置与自签证书吗？[y/N]: " CONFIRM
+  if [[ ! "${CONFIRM}" =~ ^[Yy]$ ]]; then
+    echo "已取消。"
+    exit 0
+  fi
+  systemctl stop sing-box 2>/dev/null || true
+  systemctl disable sing-box 2>/dev/null || true
+  rm -rf /etc/sing-box
+  echo "[OK] 已停止 sing-box 并清理 /etc/sing-box。"
+  exit 0
+}
+
+echo "============================================================"
+echo "  sing-box 新加坡双端口 Trojan+TLS 中转部署与维护脚本 v1.1"
+echo "============================================================"
+
+if [[ "${MODE}" == "auto" && -f "${CONFIG_FILE}" ]]; then
+  echo ""
+  echo "检测到已有 sing-box 配置 (${CONFIG_FILE})，请选择操作："
+  echo "  1) 仅更新上游静态 ISP SOCKS5（保留现有 Trojan 密码与证书，客户端无需重配）"
+  echo "  2) 仅轮换 Trojan 密码（保留现有上游静态 ISP 与证书）"
+  echo "  3) 全新覆盖重装（重新生成证书与密码）"
+  echo "  4) 卸载并清理配置"
+  read -rp "请输入选项 [1-4]: " CHOICE
+  case "${CHOICE}" in
+    1) MODE="update-isp" ;;
+    2) MODE="rotate-password" ;;
+    3) MODE="install" ;;
+    4) MODE="uninstall" ;;
+    *) echo "[ERROR] 无效选项"; exit 1 ;;
+  esac
+elif [[ "${MODE}" == "auto" ]]; then
+  MODE="install"
 fi
-ufw --force enable >/dev/null
 
-echo "[5/5] 启动并设置 sing-box 开机自启..."
-systemctl enable sing-box >/dev/null
-systemctl restart sing-box
-sleep 1
-
-STATUS="$(systemctl is-active sing-box || true)"
-if [[ "${STATUS}" != "active" ]]; then
-  echo "[ERROR] sing-box 启动失败，请查看日志：journalctl -u sing-box -n 30 --no-pager"
-  exit 1
+if [[ "${MODE}" == "uninstall" ]]; then
+  do_uninstall
 fi
+
+ensure_dependencies
+
+case "${MODE}" in
+  "install")
+    prompt_isp_info
+    ensure_certs "true"
+    TROJAN_PASSWORD="$(openssl rand -hex 16)"
+    generate_and_apply_config "${TROJAN_PASSWORD}" "${ISP_HOST}" "${ISP_PORT}" "${ISP_USER}" "${ISP_PASS}" "${ENABLE_DIRECT}"
+    verify_upstream_socks "${ISP_HOST}" "${ISP_PORT}" "${ISP_USER}" "${ISP_PASS}"
+    ;;
+
+  "update-isp")
+    if [[ ! -f "${CONFIG_FILE}" ]]; then
+      echo "[ERROR] 未找到现有配置 ${CONFIG_FILE}，请先执行首次安装。"
+      exit 1
+    fi
+    TROJAN_PASSWORD="$(jq -r '.inbounds[0].users[0].password // empty' "${CONFIG_FILE}")"
+    if [[ -z "${TROJAN_PASSWORD}" ]]; then
+      echo "[ERROR] 无法从现有配置读取 Trojan 密码，请改用 --install 重装。"
+      exit 1
+    fi
+    prompt_isp_info
+    ensure_certs "false"
+    generate_and_apply_config "${TROJAN_PASSWORD}" "${ISP_HOST}" "${ISP_PORT}" "${ISP_USER}" "${ISP_PASS}" "${ENABLE_DIRECT}"
+    verify_upstream_socks "${ISP_HOST}" "${ISP_PORT}" "${ISP_USER}" "${ISP_PASS}"
+    ;;
+
+  "rotate-password")
+    if [[ ! -f "${CONFIG_FILE}" ]]; then
+      echo "[ERROR] 未找到现有配置 ${CONFIG_FILE}，请先执行首次安装。"
+      exit 1
+    fi
+    ISP_HOST="$(jq -r '.outbounds[] | select(.tag=="isp-socks-out") | .server // empty' "${CONFIG_FILE}")"
+    ISP_PORT="$(jq -r '.outbounds[] | select(.tag=="isp-socks-out") | .server_port // empty' "${CONFIG_FILE}")"
+    ISP_USER="$(jq -r '.outbounds[] | select(.tag=="isp-socks-out") | .username // empty' "${CONFIG_FILE}")"
+    ISP_PASS="$(jq -r '.outbounds[] | select(.tag=="isp-socks-out") | .password // empty' "${CONFIG_FILE}")"
+    HAS_DIRECT="$(jq -r '[.inbounds[] | select(.tag=="trojan-direct-9443")] | length' "${CONFIG_FILE}")"
+    ENABLE_DIRECT="$( [[ "${HAS_DIRECT}" -gt 0 ]] && echo "Y" || echo "N" )"
+    if [[ -z "${ISP_HOST}" || -z "${ISP_PORT}" ]]; then
+      echo "[ERROR] 无法从现有配置解析上游 SOCKS5，请改用 --install 重装。"
+      exit 1
+    fi
+    ensure_certs "false"
+    TROJAN_PASSWORD="$(openssl rand -hex 16)"
+    generate_and_apply_config "${TROJAN_PASSWORD}" "${ISP_HOST}" "${ISP_PORT}" "${ISP_USER}" "${ISP_PASS}" "${ENABLE_DIRECT}"
+    ;;
+esac
 
 VPS_IP="$(curl -4 -fsS --max-time 5 https://api.ipify.org || echo "<VPS_IP>")"
 
 echo ""
 echo "============================================================"
-echo "  部署成功！sing-box 状态: ${STATUS}"
+echo "  操作完成！sing-box 状态: $(systemctl is-active sing-box)"
 echo "============================================================"
 echo "  VPS IPv4        : ${VPS_IP}"
 echo "  Trojan 密码     : ${TROJAN_PASSWORD}"
 echo "  主端口 (ISP)    : 443"
 echo "  备端口 (ISP)    : 8443"
 if [[ "${ENABLE_DIRECT}" =~ ^[Yy]$ ]]; then
-  echo "  直出端口 (VPS)  : 9443 (SG-VPS-Direct-9443)"
+  echo "  直出端口 (VPS)  : 9443 (SG-VPS-Direct-9443，严禁加入自动测速组)"
 fi
-echo "  SNI / 自签证书  : www.cloudflare.com (客户端需开启 skip-cert-verify / Allow Insecure)"
+echo "  SNI / 自签证书  : ${SNI_HOST} (客户端需开启 skip-cert-verify / Allow Insecure)"
 echo "============================================================"
-echo "请妥善保存以上信息，切勿粘贴到公开聊天或提交到 Git！"
+echo "提醒 1：若云服务商控制台自带安全组/外部防火墙，请务必放行 TCP 443 / 8443$( [[ "${ENABLE_DIRECT}" =~ ^[Yy]$ ]] && echo " / 9443" )。"
+echo "提醒 2：请妥善保存以上凭据，切勿粘贴到公开聊天或提交到 Git！"

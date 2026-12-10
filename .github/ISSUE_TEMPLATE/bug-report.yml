@@ -1,0 +1,48 @@
+name: 脚本报错或排错求助 (Bug / Help)
+description: 反馈脚本运行异常、Clash/sing-box 兼容性问题或文档疏漏
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请先脱敏！**严禁粘贴真实 VPS IP、Trojan 密码、SOCKS5 账密或完整 Clash 配置。**
+
+  - type: dropdown
+    id: stage
+    attributes:
+      label: 出现问题的阶段
+      options:
+        - Phase 1：Windows 真机 / VMware 调优
+        - Phase 2：VPS sing-box 部署
+        - Phase 3：Clash Verge Rev / 手机端配置
+        - Phase 4：CleanIP 体检 / Claude Desktop 防火墙守卫
+        - 其他 / Skill 向导问题
+    validations:
+      required: true
+
+  - type: textarea
+    id: env
+    attributes:
+      label: 环境信息
+      placeholder: |
+        - 操作系统：例如 Windows 11 24H2 / Ubuntu 24.04
+        - 客户端版本：例如 Clash Verge Rev v2.x / sing-box 1.12.x
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: 复现步骤与脱敏后的报错日志
+      placeholder: 请将真实 IP 替换为 <VPS_IP>、密码替换为 <PASSWORD> 后再粘贴
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 安全确认
+      options:
+        - label: 我已确认日志和截图中不包含任何真实 IP 或密码
+          required: true

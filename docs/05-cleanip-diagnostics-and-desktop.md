@@ -21,9 +21,10 @@
 
 | CleanIP 检测现象 | 根因定位 | 解决步骤 |
 | --- | --- | --- |
-| **出口 IP 是 VPS IP 而非静态 ISP** | VPS 上 `sing-box` 未正确走 SOCKS5 出站，或 Clash 误选了 `SG-VPS-Direct-9443` | 1. 检查 Clash `Proxy` 是否选在 `SG-Auto`；<br>2. SSH 登录 VPS 检查 `/etc/sing-box/config.json` 中 SOCKS5 地址、端口与账密是否正确，查看 `journalctl -u sing-box -n 30`。 |
+| **全部超时 / 节点全红** | 云商外部安全组未放行端口，或密码填错 | 1. 登录 VPS 云商控制台放行入站 TCP `443 / 8443 (/ 9443)`；<br>2. SSH 登录 VPS 运行 `systemctl is-active sing-box` 确认服务运行中。 |
+| **出口 IP 是 VPS IP 而非静态 ISP** | VPS 上 `sing-box` 未正确走 SOCKS5 出站，或 Clash 误选了 `SG-VPS-Direct-9443` | 1. 检查 Clash `Proxy` 是否选在 `SG-Auto`；<br>2. SSH 登录 VPS 检查 `/etc/sing-box/config.json` 或运行 `sudo ./vps-deploy-singbox.sh --update-isp` 重填并当场自检。 |
 | **DNS 解析路径暴露本地子网 (ECS)** | 境外 DNS 解析未走代理通道 | 确认 Clash 配置中 `dns.nameserver` 带有 `#Proxy` 后缀，保存后重载配置并**重启 TUN 模式**。 |
-| **系统时区显示 `Asia/Shanghai`** | 本机时区未切换，或 Chrome 未彻底重启 | 以管理员运行 `tzutil /s "Singapore Standard Time"`，然后**彻底退出 Chrome（含托盘/后台进程）**再重新打开。 |
+| **系统时区显示 `Asia/Shanghai`** | 本机时区未切换，或 Chrome 未彻底重启 | 双击 `scripts/1-win-env-tune.cmd`（或运行 `tzutil /s "Singapore Standard Time"`），然后**彻底退出 Chrome（含托盘/后台进程）**再重新打开。 |
 | **浏览器语言包含 `zh-CN`** | 英文分身语言设置未清理干净 | 打开 `chrome://settings/languages`，把 English 置顶并彻底移除 `zh-CN`，重启浏览器。 |
 | **TCP 协议栈 / 连接延迟差提示** | 经过 VPS 中转的固有物理网络特征 | **正常现象，直接忽略**，不会导致风控。 |
 | **中文字体特征（`SimHei / KaiTi / MiSans`）** | 中文 Windows 真机自带系统字体 | 路线 A 真机固有特征，总分达 **95~96 分（0 异常）** 即可放心使用；如介意可切换路线 B（VMware 英文 Win 11）。 |
@@ -32,37 +33,30 @@
 
 ## 3. 进阶：Claude Desktop 防直连隔离与出口守卫
 
-Claude Desktop（Windows 桌面端）偶尔会在开机自启或代理意外退出时尝试直连网络。本仓库提供两道本地防线：
+Claude Desktop（Windows 桌面端）偶尔会在开机自启或代理意外退出时尝试直连网络。本仓库提供两道本地防线，现在支持**一键双击安装**：
 
-### 防线一：Windows 防火墙出站隔离（`scripts/claude-desktop-firewall.ps1`）
+### 一键安装（新手推荐）
 
-以**管理员身份**打开 PowerShell 执行：
+直接双击 [`scripts/3-setup-claude-guard.cmd`](../scripts/3-setup-claude-guard.cmd)，脚本会依次自动完成：
+1. 弹出管理员 UAC 确认，为当前所有 `Claude.exe` 安装 Windows 防火墙出站隔离规则（拦截公网直连，仅允许本地回环与 Clash Fake-IP 网段）；
+2. 询问你可选填写的新加坡静态 ISP IP，保存到本地被 `.gitignore` 忽略的 `scripts/guard.local.json`；
+3. 自动在桌面创建无黑框快捷方式 **`Claude (SG Guarded)`**（带原版 Claude 图标）。
 
-```powershell
-# 安装防火墙隔离规则（拦截 Claude.exe 通过公网直连，仅允许走本地回环/代理）
-powershell -ExecutionPolicy Bypass -File .\scripts\claude-desktop-firewall.ps1 -Action Install
+> **以后日常使用**：直接双击桌面上的 **`Claude (SG Guarded)`** 启动 Claude Desktop，不要点原版桌面图标。
 
-# 查看当前规则状态
-powershell -ExecutionPolicy Bypass -File .\scripts\claude-desktop-firewall.ps1 -Action Status
+### 守卫启动器自动做的 4 项安全检查
 
-# 如需卸载规则
-powershell -ExecutionPolicy Bypass -File .\scripts\claude-desktop-firewall.ps1 -Action Remove
-```
-
-### 防线二：出口自检守卫启动器（`scripts/launch-claude-guarded.ps1`）
-
-日常启动 Claude Desktop 时，不要直接点原版桌面图标，改为运行守卫脚本：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\launch-claude-guarded.ps1
-```
-
-脚本会在拉起 `Claude.exe` 前自动完成 3 项检查：
 1. 检查本地 Clash 混合端口（默认 `127.0.0.1:7897`）是否处于监听状态；
 2. 通过 Clash 代理请求 `https://api.anthropic.com/cdn-cgi/trace`，校验 `loc=SG`；
-3. 可选校验出口 IP 是否与你期望的新加坡静态 ISP IP 一致（通过 `-ExpectedIp <STATIC_ISP_IP>` 指定）；
-4. 全部通过后才启动 Claude Desktop，任意一项失败则立即阻止启动并红色弹窗/终端提示。
+3. 若已配置期望静态 ISP IP，校验出口 IP 严格匹配；
+4. **自动更新漂移检测**：如果 Claude Desktop 自动升级到了新版本号（`app-x.y.z` 路径变化），守卫脚本会弹窗提醒你重新双击 `scripts/3-setup-claude-guard.cmd` 刷新防火墙规则，防止静默失效。
 
-> 提示：你可以右键桌面创建快捷方式，目标填写：
-> `powershell.exe -ExecutionPolicy Bypass -File "C:\path\to\claude-sg-clean-setup\scripts\launch-claude-guarded.ps1"`
-> 以后双击该快捷方式即可安全启动 Claude Desktop。
+### 命令行进阶操作
+
+```powershell
+# 查看当前防火墙规则状态及绑定的 Claude.exe 路径
+powershell -ExecutionPolicy Bypass -File .\scripts\claude-desktop-firewall.ps1 -Action Status
+
+# 卸载防火墙隔离规则（会自动弹 UAC 提权）
+powershell -ExecutionPolicy Bypass -File .\scripts\claude-desktop-firewall.ps1 -Action Remove
+```
