@@ -11,24 +11,21 @@
   2. 手机端 Shadowrocket 专用的 `trojan://` 链接（仅包含 443 / 8443）。
 - **手动方式**：复制 [`configs/clash-verge-sg.template.yaml`](../configs/clash-verge-sg.template.yaml) 为 `clash-verge-sg.yaml`，全局替换 `<VPS_IP>` 和 `<TROJAN_PASSWORD>`（注意删掉尖括号 `< >`）。
 
-### 模板核心防泄漏机制说明
+### 为什么日常要开“规则模式 (Rule)”而不是“全局 (Global)”？
 
-- `ipv6: false`：从客户端层面彻底屏蔽 IPv6 流量。
-- `enhanced-mode: fake-ip` + 境外 DNS `#Proxy`：
-  - `https://1.1.1.1/dns-query#Proxy`
-  - `https://1.0.0.1/dns-query#Proxy`
-  - 仅 `geosite:cn,private` 走 `223.5.5.5` / `119.29.29.29`，杜绝访问 Claude 时通过本地 DNS 暴露运营商子网（ECS）。
-- 分流策略：仅直连 `LAN / private / cn`，其余所有境外流量一律 `MATCH,Proxy`。
-- 故障转移：`Proxy` 默认选择 `SG-Auto`（`fallback` 策略组），主端口 `443` 不可用时自动切换到 `8443`。
+- 很多从机场过来的新手担心开“规则模式”会让 Claude 漏走直连。其实本模板的分流逻辑是：**仅直连局域网与明确的国内域名/IP（`LAN / private / cn`），最后一行是 `MATCH,Proxy` 兜底**——所有 Anthropic / Claude / CleanIP 及一切境外域名都会 100% 强制走新加坡代理，同时不影响国内网站速度。
+- 境外 DNS 强制附带 `#Proxy`（`https://1.1.1.1/dns-query#Proxy`），彻底杜绝本地运营商子网（ECS）暴露。
+- 故障转移：`Proxy` 默认选 `SG-Auto`（`fallback`），主端口 `443` 异常时自动切 `8443`。
 
 ---
 
-## 2. Clash Verge Rev 关键开关
+## 2. Clash Verge Rev 关键开关与常见操作误区
 
-1. 打开 Clash Verge Rev → **订阅（Profiles）** → 导入刚生成的 `clash-verge-sg.yaml` 并选中激活。
+1. 打开 Clash Verge Rev → **订阅（Profiles）** → 导入刚生成的 `clash-verge-sg.yaml`，并**左键点击选中该配置使其高亮生效**（修改 `.yaml` 保存后也必须重新点一次刷新加载，否则新增节点不会显示）。
 2. 在 **代理（Proxies）** 页面确认：
-   - 模式为 **规则（Rule）**
+   - 顶部模式为 **规则（Rule）**
    - `Proxy` 分组选中 **`SG-Auto`**
+   - **测速技巧**：不要点节点名称旁边灰色的 `-`（那是不可点击的占位符），必须点击该分组右上角的 **⚡ 闪电图标** 触发批量测速；也可以直接打开 `https://api.ipify.org` 实测出口 IP。
 3. 在 **设置（Settings）** 页面依次开启：
    - **系统代理（System Proxy）**：开
    - **服务模式（Service Mode）**：点击右侧小盾牌安装服务模式（需管理员权限），图标变绿后再开启
@@ -40,9 +37,10 @@
   1. 常见原因是被 Windows Defender / 火绒 / 360 拦截了 `clash-verge-service.exe`，请先将 Clash Verge 安装目录加入杀软白名单；
   2. 彻底退出 Clash Verge Rev，右键图标选择 **「以管理员身份运行」**，在设置页点击卸载服务模式后再重新安装；
   3. 按 `Win+R` 输入 `services.msc`，确认 `Clash Verge Service` 状态为「正在运行」。
-- **卡点 B：开启 TUN 模式后断网，或 WSL2 / Docker / 公司 VPN 冲突**
-  1. 若电脑同时开启了 Tailscale、ZeroTier、公司 SSL VPN 或雷电/MuMu 模拟器，建议先关闭其他 VPN 避免虚拟网卡路由冲突；
-  2. 若开启 TUN 后 WSL2 / Docker / 局域网无法访问，可在 Clash 配置 `tun:` 下添加 `route-exclude-address:` 排除对应内网段（如 `172.16.0.0/12`、`192.168.0.0/16`）。
+- **卡点 B：开启 TUN 模式后断网、装完 VMware 后报 `TUN 虚拟网卡没有建好`，或与 WSL2 / Docker / 公司 VPN 冲突**
+  1. 若电脑刚装完 VMware 或同时开了 Tailscale、ZeroTier、公司 SSL VPN，虚拟网卡驱动可能与 Wintun 冲突：先关闭其他 VPN，或以管理员重启 Clash Verge 重新安装 Service Mode；
+  2. **切勿在未解决 TUN 时仅靠“系统代理”裸跑 Claude**：普通系统代理无法接管全部 UDP/WebRTC，容易导致 WebRTC 漏真实 IP、CleanIP 分数暴跌；
+  3. 若开启 TUN 后 WSL2 / Docker / 局域网无法访问，可在 Clash 配置 `tun:` 下添加 `route-exclude-address:` 排除对应内网段（如 `172.16.0.0/12`、`192.168.0.0/16`）。
 
 ---
 
@@ -64,10 +62,12 @@
 
 ---
 
-## 5. 手机端同步配置
+## 5. 手机端同步配置与更新原则
 
 ### Android（推荐：Clash Meta for Android）
-- 将同一份 `clash-verge-sg.yaml` 传输到手机，在 **Clash Meta for Android** 中选择「从本地文件导入」即可直接使用。
+1. 将同一份 `clash-verge-sg.yaml` 传输到手机；
+2. 打开 **Clash Meta for Android** → **配置（Profiles）** → 右上角 `+` → **从文件导入（File）**；
+3. **关键一步**：导入后在配置列表里**点击选中刚导入的配置**（打勾激活），再返回主界面点击大按钮 **启动（Start）**。
 
 ### iPhone / iPad（iOS）
 - **方案 1（Stash，推荐）**：直接导入同一份 `clash-verge-sg.yaml` 配置文件，完整保留 `SG-Auto` 故障转移与 DNS `#Proxy` 策略。
@@ -75,6 +75,10 @@
   - **关键提醒 1**：自签 TLS 证书节点**务必开启 `Allow Insecure`（允许不安全证书）**，否则握手会直接失败。
   - **关键提醒 2**：**严禁把 `9443` 直出节点加入 Shadowrocket 自动测速组（url-test）**，否则手机会因机房直出延迟更低而自动切到 VPS 机房 IP 登录 Claude，触发风控！
   - **关键提醒 3**：建议在手机端代理设置中关闭 IPv6，避免蜂窝网络通过 IPv6 泄漏真实出口。
+
+### 电脑改了配置，手机端要不要同步更新？
+- **不需要同步**：仅修改了 Windows 本机时区、禁用 IPv6、Chrome 插件或 Claude Desktop 防火墙规则。
+- **需要同步重导 `.yaml`**：轮换了 Trojan 密码、修改了 Clash 的 DNS `#Proxy` 防泄漏规则、或新增了节点（如 9443）。
 
 ---
 

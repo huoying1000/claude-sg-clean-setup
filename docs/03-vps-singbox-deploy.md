@@ -4,22 +4,24 @@
 
 ---
 
-## 1. 新加坡 VPS 选购建议
+## 1. 新加坡 VPS 选购建议（含 Vultr 实操防坑）
 
+- **购买入口（以 Vultr 新版控制台为例）**：点击左侧 **`Compute → Instances`**（不要误进 Marketplace）→ 点击部署新实例。
 - **地域**：Singapore（新加坡）
 - **配置**：`1 vCPU / 1GB RAM` 即可（仅做加密转发，开销极低）
-- **系统**：`Ubuntu 24.04 LTS x64`
-- **网络选项**：
-  - 仅开启 **Public IPv4**
-  - **不要开启 IPv6**（避免出站走 IPv6 泄漏）
-  - **不要勾选自动备份 / Auto Backup**（节省费用）
-- **香港用户支付提示**：
-  - 部分海外云商标注的“支付宝”仅支持中国大陆实名账户。
-  - 香港用户可直接使用 **Visa / Mastercard**（包括 ZA Bank、Mox、Tap & Go 等虚拟/实体卡）或 **PayPal**；如遇账单地址要求填写邮编，香港地区填写 `999077`。
+- **系统**：选择长期支持版 **`Ubuntu 24.04 LTS x64`**（比刚发布的新版本兼容性更稳）
+- **网络与附加项**：
+  - 仅开启 **Public IPv4**，**不要开启 IPv6**；
+  - 务必**取消勾选 Auto Backup（`$1/mo` 自动备份）**。
+- **支付与账单地址防坑**：
+  - Vultr 支付宝最低充值 **`$10`**（选 `$5` 会失败），且**仅支持中国大陆实名支付宝，香港 AlipayHK 无法扫码**；
+  - 香港 / 海外用户请直接使用 **Visa / Mastercard**（含 ZA Bank、Mox、Tap & Go 等虚拟卡）或 **PayPal**；
+  - 切换国家或刷新页面时邮编框可能被清空：香港无邮编地区填 **`999077`**，账单姓名与地址建议填写**英文拼音**。
+- **等待初始化**：刚创建好的实例状态会显示 **`Locked`**（正常初始化，不是故障），等待 1~2 分钟刷新变为绿色 **`Running`** 后再连接 SSH。
 
 ---
 
-## 2. 通过 SSH 登录 VPS
+## 2. 通过 SSH 登录 VPS（新手最高频防翻车提醒）
 
 在 Windows 11 打开 **终端（PowerShell / CMD）**，输入（将 `<VPS_IP>` 替换为你的真实 VPS IPv4）：
 
@@ -27,25 +29,32 @@
 ssh root@<VPS_IP>
 ```
 
-> **新手常见疑问**：
+> **新手 3 大必看防翻车提醒**：
 > 1. 首次连接提示 `Are you sure you want to continue connecting (yes/no)?` 时，输入 `yes` 回车。
-> 2. 要求输入 `root@<VPS_IP>'s password:` 时，**Linux 终端出于安全考虑不会显示任何星号 `*` 或字符**。只需右键粘贴一次密码（不要反复粘贴），直接按回车即可登录。
+> 2. **输密码“打不进去”是正常现象**：要求输入 `root@<VPS_IP>'s password:` 时，Linux 终端出于安全考虑**不会显示任何字符或星号 `*`**。只需**右键粘贴一次 + 直接按回车**（千万不要以为没粘进去而反复右键粘贴导致认证失败）。
+> 3. **先看提示符再贴命令**：登录成功后，命令行开头会从本地的 `PS C:\...>` 变成 **`root@xxx:~#`**。**务必确认已变成 `root@...:~#` 后**，再粘贴下面的 Linux 部署命令（不要在 Windows PowerShell 里直接贴 bash 命令）。
 
 ---
 
 ## 3. 一键部署与幂等维护 `sing-box`
 
-登录 VPS 后，上传或下载 [`scripts/vps-deploy-singbox.sh`](../scripts/vps-deploy-singbox.sh) 并运行：
+确认提示符已是 `root@...:~#` 后，下载或上传 [`scripts/vps-deploy-singbox.sh`](../scripts/vps-deploy-singbox.sh) 并运行：
 
 ```bash
 chmod +x vps-deploy-singbox.sh
 sudo ./vps-deploy-singbox.sh
 ```
 
-脚本 v1.1 支持以下安全与维护能力：
-1. **自动依赖与端口冲突预检**：安装 `sing-box` 与 `jq`，部署前自动检测 `443 / 8443 / 9443` 是否被 nginx/caddy 占用。
+脚本 v1.2 内置多项新手防呆与运维能力：
+1. **SOCKS5 整行粘贴自动拆解**：直接粘贴代理商后台生成的 `IP:端口:用户名:密码` 即可自动拆分（也支持分步输入）。注意这里填的是 **SOCKS5 代理账密，不是你登录代理商官网的邮箱密码**。
 2. **安全 JSON 生成与新版本兼容**：通过 `jq` 构造配置（密码含特殊符号也不会损坏 JSON）；若上游 SOCKS5 填写域名，自动配置 `dns` 与 `route.default_domain_resolver`（兼容 sing-box 1.12+）。
-3. **自动备份与失败回滚**：覆盖 `/etc/sing-box/config.json` 前自动备份，若 `sing-box check` 或重启失败会自动回滚。
+3. **自动备份、回滚与防 SSH 断线丢失凭据**：
+   - 重启 `sing-box` 前会自动把连接信息保存到 `/root/sing-box-credentials.txt`（600 权限）；
+   - **重要现象说明**：如果你本机当前正开着 Clash TUN 通过这台 VPS 连接 SSH，重启 `sing-box` 瞬间可能会出现 `Connection reset` 断线——这属于正常现象，并非部署失败！重新 SSH 登录后运行以下命令即可验收并查看密码：
+     ```bash
+     ss -tlnp | grep sing-box
+     cat /root/sing-box-credentials.txt
+     ```
 4. **上游连通性当场实测**：部署完成后自动在 VPS 本机通过静态 ISP SOCKS5 请求 `https://api.anthropic.com/cdn-cgi/trace`，当场确认上游账密有效且 `loc=SG`。
 5. **后续幂等维护模式**（再次运行脚本会自动弹出菜单，或直接传参）：
    - `sudo ./vps-deploy-singbox.sh --update-isp`：仅更换上游静态 ISP 账密，**保留现有 Trojan 密码与证书**，电脑和手机端无需重配。

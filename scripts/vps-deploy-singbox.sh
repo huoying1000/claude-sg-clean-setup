@@ -91,15 +91,37 @@ ensure_certs() {
 }
 
 prompt_isp_info() {
-  read -rp "请输入静态 ISP 的 SOCKS5 服务器 IP 或域名: " ISP_HOST
-  read -rp "请输入静态 ISP 的 SOCKS5 端口 (例如 1080): " ISP_PORT
-  read -rp "请输入静态 ISP 的 SOCKS5 用户名 (无认证可直接回车): " ISP_USER
-  read -rsp "请输入静态 ISP 的 SOCKS5 密码 (输入不可见，无认证可直接回车): " ISP_PASS
   echo ""
+  echo "------------------------------------------------------------"
+  echo "  请输入静态 ISP 的 SOCKS5 代理凭据"
+  echo "  [重要提示] 这里填的是代理商后台生成的 SOCKS5 代理账密，"
+  echo "            不是你登录代理商官网的邮箱密码！"
+  echo "  支持两种输入方式："
+  echo "    方式 A：直接整行粘贴  IP:端口:用户名:密码  (自动拆解)"
+  echo "    方式 B：仅输入 IP/域名 后按回车，进入分步输入"
+  echo "------------------------------------------------------------"
+  read -rp "请输入 SOCKS5 服务器 (或整行粘贴 IP:端口:用户名:密码): " RAW_INPUT
+  RAW_INPUT="$(echo -n "${RAW_INPUT}" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+
+  if [[ "${RAW_INPUT}" == *:* ]]; then
+    IFS=':' read -r ISP_HOST ISP_PORT ISP_USER ISP_PASS <<< "${RAW_INPUT}"
+    echo "[*] 已自动拆解 -> 服务器: ${ISP_HOST} | 端口: ${ISP_PORT} | 用户名: ${ISP_USER:-<无>} | 密码: $( [[ -n "${ISP_PASS:-}" ]] && echo "<已读取>" || echo "<无>" )"
+  else
+    ISP_HOST="${RAW_INPUT}"
+    read -rp "请输入静态 ISP 的 SOCKS5 端口 (例如 1080): " ISP_PORT
+    read -rp "请输入静态 ISP 的 SOCKS5 用户名 (无认证可直接回车): " ISP_USER
+    read -rsp "请输入静态 ISP 的 SOCKS5 密码 (输入不可见，无认证可直接回车): " ISP_PASS
+    echo ""
+  fi
+
   read -rp "是否启用 9443 端口作为 VPS 原生新加坡直出？[Y/n]: " ENABLE_DIRECT
   ENABLE_DIRECT="${ENABLE_DIRECT:-Y}"
 
-  ISP_HOST="$(echo -n "${ISP_HOST}" | tr -d '[:space:]')"
+  ISP_HOST="$(echo -n "${ISP_HOST:-}" | tr -d '[:space:]')"
+  ISP_PORT="$(echo -n "${ISP_PORT:-}" | tr -d '[:space:]')"
+  ISP_USER="${ISP_USER:-}"
+  ISP_PASS="${ISP_PASS:-}"
+
   if [[ -z "${ISP_HOST}" || -z "${ISP_PORT}" ]]; then
     echo "[ERROR] SOCKS5 服务器地址与端口不能为空。"
     exit 1
@@ -232,7 +254,20 @@ generate_and_apply_config() {
   fi
   ufw --force enable >/dev/null
 
-  echo "[*] 重启并校验 sing-box 服务..."
+  # 重启前先保存凭据至 /root/sing-box-credentials.txt（防止开着 Clash TUN 时重启导致 SSH 瞬断而看不到密码）
+  local pre_vps_ip
+  pre_vps_ip="$(curl -4 -fsS --max-time 4 https://api.ipify.org 2>/dev/null || echo "<VPS_IP>")"
+  cat > /root/sing-box-credentials.txt <<CRED
+VPS_IP=${pre_vps_ip}
+TROJAN_PASSWORD=${trojan_pass}
+PORTS=443,8443$( [[ "${enable_direct}" =~ ^[Yy]$ ]] && echo ",9443" )
+SNI=${SNI_HOST}
+CRED
+  chmod 600 /root/sing-box-credentials.txt
+
+  echo "[*] 即将重启 sing-box 服务（连接凭据已预先保存至 /root/sing-box-credentials.txt）..."
+  echo "    [提示] 若你本机正开着 Clash TUN 通过本 VPS 连接 SSH，重启瞬间可能出现 Connection reset 断线，"
+  echo "           这属于正常现象！重新 ssh 登录执行 'ss -tlnp | grep sing-box' 和 'cat /root/sing-box-credentials.txt' 即可。"
   systemctl enable sing-box >/dev/null
   if ! systemctl restart sing-box || [[ "$(systemctl is-active sing-box || true)" != "active" ]]; then
     echo "[ERROR] sing-box 启动失败！"

@@ -16,7 +16,7 @@
 
 [CmdletBinding()]
 param(
-    [ValidateSet("Install", "Remove", "Status")]
+    [ValidateSet("Install", "Remove", "Status", "Audit")]
     [string]$Action = "Status",
 
     [string]$ClaudeExePath = "",
@@ -29,7 +29,7 @@ $RuleBlockName = "ClaudeSG - Block Direct Outbound"
 
 # 自动 UAC 管理员提权（Install / Remove）
 $currentPrincipal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
-if ($Action -ne "Status" -and -not $currentPrincipal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+if (($Action -eq "Install" -or $Action -eq "Remove") -and -not $currentPrincipal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     Write-Host "正在请求管理员权限 (UAC)..." -ForegroundColor Yellow
     $argList = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$PSCommandPath`"", "-Action", $Action)
     if ($ClaudeExePath) { $argList += @("-ClaudeExePath", "`"$ClaudeExePath`"") }
@@ -61,6 +61,29 @@ function Find-AllClaudeExes {
 }
 
 switch ($Action) {
+    "Audit" {
+        Write-Host "正在全盘审计包含 Claude 的 Windows 防火墙规则（含历史残留）..." -ForegroundColor Cyan
+        $allRules = Get-NetFirewallRule -ErrorAction SilentlyContinue
+        $matched = foreach ($r in $allRules) {
+            $appFilter = $r | Get-NetFirewallApplicationFilter -ErrorAction SilentlyContinue
+            if ($r.DisplayName -match 'Claude' -or $r.Group -match 'Claude' -or ($appFilter.Program -and $appFilter.Program -match 'Claude')) {
+                [PSCustomObject]@{
+                    DisplayName = $r.DisplayName
+                    Group       = $r.Group
+                    Direction   = $r.Direction
+                    Action      = $r.Action
+                    Enabled     = $r.Enabled
+                    Program     = $appFilter.Program
+                }
+            }
+        }
+        if ($matched) {
+            $matched | Format-Table -AutoSize
+        } else {
+            Write-Host "未发现任何与 Claude 相关的 Windows 防火墙规则。" -ForegroundColor Green
+        }
+    }
+
     "Status" {
         $rules = Get-NetFirewallRule -Group $RuleGroup -ErrorAction SilentlyContinue
         if ($rules) {

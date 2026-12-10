@@ -50,6 +50,11 @@ Set-Content -Path $OutputPath -Value $rendered -Encoding UTF8
 Write-Host "`n[OK] 已成功生成本地配置文件（已被 .gitignore 忽略，不会误提交 Git）：" -ForegroundColor Green
 Write-Host "     $OutputPath" -ForegroundColor White
 
+Write-Host "`n--- 接下来在 Clash Verge Rev 只需 3 步 ---" -ForegroundColor Green
+Write-Host "1. 订阅 (Profiles) 页：导入上面的 clash-verge-sg.yaml，并【左键点击选中】使其生效；"
+Write-Host "2. 代理 (Proxies) 页：选【规则 (Rule)】-> Proxy 选【SG-Auto】，点分组右上角闪电图标测速（不要点节点旁灰色的 '-'）；"
+Write-Host "3. 设置 (Settings) 页：开启【系统代理 + Service Mode(变绿) + TUN】，然后打开 https://api.ipify.org 核对出口 IP。"
+
 $encodedPass = [Uri]::EscapeDataString($trojanPass)
 Write-Host "`n--- 手机端快捷导入参考 ---" -ForegroundColor Yellow
 Write-Host "1. Android (Clash Meta) / iOS (Stash)：直接把上面的 clash-verge-sg.yaml 传到手机导入。"

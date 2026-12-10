@@ -21,11 +21,12 @@
 
 | CleanIP 检测现象 | 根因定位 | 解决步骤 |
 | --- | --- | --- |
-| **全部超时 / 节点全红** | 云商外部安全组未放行端口，或密码填错 | 1. 登录 VPS 云商控制台放行入站 TCP `443 / 8443 (/ 9443)`；<br>2. SSH 登录 VPS 运行 `systemctl is-active sing-box` 确认服务运行中。 |
-| **出口 IP 是 VPS IP 而非静态 ISP** | VPS 上 `sing-box` 未正确走 SOCKS5 出站，或 Clash 误选了 `SG-VPS-Direct-9443` | 1. 检查 Clash `Proxy` 是否选在 `SG-Auto`；<br>2. SSH 登录 VPS 检查 `/etc/sing-box/config.json` 或运行 `sudo ./vps-deploy-singbox.sh --update-isp` 重填并当场自检。 |
-| **DNS 解析路径暴露本地子网 (ECS)** | 境外 DNS 解析未走代理通道 | 确认 Clash 配置中 `dns.nameserver` 带有 `#Proxy` 后缀，保存后重载配置并**重启 TUN 模式**。 |
-| **系统时区显示 `Asia/Shanghai`** | 本机时区未切换，或 Chrome 未彻底重启 | 双击 `scripts/1-win-env-tune.cmd`（或运行 `tzutil /s "Singapore Standard Time"`），然后**彻底退出 Chrome（含托盘/后台进程）**再重新打开。 |
-| **浏览器语言包含 `zh-CN`** | 英文分身语言设置未清理干净 | 打开 `chrome://settings/languages`，把 English 置顶并彻底移除 `zh-CN`，重启浏览器。 |
+| **全部超时 / 节点全红** | 云商外部安全组未放行端口，或密码填错 | 1. 登录 VPS 云商控制台放行入站 TCP `443 / 8443 (/ 9443)`；<br>2. SSH 登录 VPS 运行 `ss -tlnp \| grep sing-box` 与 `systemctl is-active sing-box` 确认服务运行中。 |
+| **出口 IP 是 VPS IP 而非静态 ISP** | VPS 上 `sing-box` 未正确走 SOCKS5 出站，或 Clash 误选了 `SG-VPS-Direct-9443` | 1. 检查 Clash `Proxy` 是否选在 `SG-Auto`；<br>2. SSH 登录 VPS 运行 `sudo ./vps-deploy-singbox.sh --update-isp` 重新粘贴 SOCKS5 并当场自检。 |
+| **DNS 解析路径暴露本地子网 (ECS)** | 境外 DNS 走了本地 DoH 未走代理通道 | 确认 Clash 配置中 `dns.nameserver` 带有 `#Proxy` 后缀，保存后在订阅页重新点选刷新并**重启 TUN 模式**。 |
+| **系统时区显示 `Asia/Shanghai`（扣 30 分）** | 本机时区未切换，或 Chrome 未彻底重启 | 双击 `scripts/1-win-env-tune.cmd`（设为 `Singapore Standard Time`），然后**彻底退出 Chrome（含托盘/后台进程）**再重新打开。 |
+| **浏览器语言包含 `zh-CN`（扣 22 分）** | 英文分身语言设置未清理干净 | 打开 `chrome://settings/languages`，把 English 置顶并彻底移除 `zh-CN`，重启浏览器。 |
+| **WebRTC 漏真实 IP（分数暴跌）** | 未开启 TUN 或未点亮 WebRTC Control 插件 | 1. 确认 Clash 已开启 TUN 模式；<br>2. 点击 Chrome 右上角拼图图标 → 固定 `WebRTC Control` → 左键点亮变蓝。 |
 | **TCP 协议栈 / 连接延迟差提示** | 经过 VPS 中转的固有物理网络特征 | **正常现象，直接忽略**，不会导致风控。 |
 | **中文字体特征（`SimHei / KaiTi / MiSans`）** | 中文 Windows 真机自带系统字体 | 路线 A 真机固有特征，总分达 **95~96 分（0 异常）** 即可放心使用；如介意可切换路线 B（VMware 英文 Win 11）。 |
 
@@ -51,12 +52,17 @@ Claude Desktop（Windows 桌面端）偶尔会在开机自启或代理意外退�
 3. 若已配置期望静态 ISP IP，校验出口 IP 严格匹配；
 4. **自动更新漂移检测**：如果 Claude Desktop 自动升级到了新版本号（`app-x.y.z` 路径变化），守卫脚本会弹窗提醒你重新双击 `scripts/3-setup-claude-guard.cmd` 刷新防火墙规则，防止静默失效。
 
-### 命令行进阶操作
+### 历史旧配置 / 旧防火墙规则审计与卸载
+
+如果你电脑以前用过其他代理端口或手建过防火墙规则限制 Claude Desktop，可以先用审计模式全盘扫一遍：
 
 ```powershell
-# 查看当前防火墙规则状态及绑定的 Claude.exe 路径
+# 全盘审计所有与 Claude 相关的 Windows 防火墙规则（含历史残留）
+powershell -ExecutionPolicy Bypass -File .\scripts\claude-desktop-firewall.ps1 -Action Audit
+
+# 查看本仓库安装的规则状态
 powershell -ExecutionPolicy Bypass -File .\scripts\claude-desktop-firewall.ps1 -Action Status
 
-# 卸载防火墙隔离规则（会自动弹 UAC 提权）
+# 卸载本仓库安装的防火墙隔离规则（会自动弹 UAC 提权）
 powershell -ExecutionPolicy Bypass -File .\scripts\claude-desktop-firewall.ps1 -Action Remove
 ```
