@@ -1,6 +1,6 @@
-# Clash Verge Rev 脱敏配置模板（新加坡双端口 Trojan/TLS + 防 DNS/IPv6/QUIC 泄漏）
+# Clash Verge Rev 脱敏基础配置模板（默认不含 9443 直出，防测速标红与误切换）
 # 使用说明：
-# 1. 推荐直接交给 AI 运行 render-clash-config.ps1，或双击 scripts/2-render-clash-config.cmd 自动生成
+# 1. 推荐双击 scripts/2-render-clash-config.cmd 自动渲染（密码隐藏不回显）
 # 2. 手动编辑时：复制为 clash-verge-sg.yaml（切勿提交 Git），替换 <VPS_IP> 与 <TROJAN_PASSWORD>
 # 3. 导入 Clash Verge Rev 后开启：规则模式 (Rule) + 系统代理 + Service Mode + TUN 模式
 
@@ -34,7 +34,7 @@ dns:
   proxy-server-nameserver:
     - 223.5.5.5
     - 119.29.29.29
-  # 境外 DNS 强制走 Proxy，防止本地运营商子网 (ECS) 暴露
+  # 境外 DNS 附带 #Proxy 走代理解析，减少本地运营商子网 (ECS) 暴露
   nameserver:
     - https://1.1.1.1/dns-query#Proxy
     - https://1.0.0.1/dns-query#Proxy
@@ -71,17 +71,7 @@ proxies:
     sni: "www.cloudflare.com"
     skip-cert-verify: true
     udp: true
-
-  # 可选：VPS 原生新加坡直出端口（仅在部署脚本中启用了 9443 端口时可用；未启用时忽略该节点测速超时）
-  # 用途：临时解决 HGC 广播段在 Google 服务被识别为香港的问题，用完立即切回 SG-Auto
-  - name: "SG-VPS-Direct-9443"
-    type: trojan
-    server: "<VPS_IP>"
-    port: 9443
-    password: "<TROJAN_PASSWORD>"
-    sni: "www.cloudflare.com"
-    skip-cert-verify: true
-    udp: true
+# [OPTIONAL_DIRECT_9443_PROXY]
 
 proxy-groups:
   - name: "Proxy"
@@ -90,7 +80,7 @@ proxy-groups:
       - "SG-Auto"
       - "SG-ISP-443"
       - "SG-ISP-8443"
-      - "SG-VPS-Direct-9443"
+# [OPTIONAL_DIRECT_9443_GROUP]
 
   - name: "SG-Auto"
     type: fallback

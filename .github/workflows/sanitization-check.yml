@@ -13,7 +13,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Lint shell scripts & run Bash fault-injection tests
+      - name: Lint shell scripts & run explicit Bash fault-injection tests
         run: |
           bash -n scripts/vps-deploy-singbox.sh
           bash - <<'TEST'
@@ -23,6 +23,7 @@ jobs:
           MOCK_BIN="${WORK}/bin"
           mkdir -p "${MOCK_BIN}" "${WORK}/etc" "${WORK}/certs"
           touch "${WORK}/etc/unrelated.txt"
+
           cat > "${MOCK_BIN}/sing-box" <<'EOF'
           #!/usr/bin/env bash
           if [[ "$1" == "version" ]]; then echo "sing-box version 1.12.0"; exit 0; fi
@@ -32,6 +33,7 @@ jobs:
           cat > "${MOCK_BIN}/systemctl" <<'EOF'
           #!/usr/bin/env bash
           if [[ "$1" == "enable" && "${MOCK_FAIL_ENABLE:-0}" == "1" ]]; then exit 1; fi
+          if [[ "$1" == "disable" && "${MOCK_FAIL_DISABLE:-0}" == "1" ]]; then exit 1; fi
           if [[ "$1" == "stop" && "${MOCK_FAIL_STOP:-0}" == "1" ]]; then exit 1; fi
           if [[ "$1" == "is-active" ]]; then echo "active"; exit 0; fi
           if [[ "$1" == "is-enabled" ]]; then exit 1; fi
@@ -57,30 +59,87 @@ jobs:
           export SINGBOX_LOCK_FILE="${WORK}/lock"
           export SINGBOX_ALLOW_NONROOT_TEST="true"
 
+          # 1. Normal install: exit 0, no secret echo, 01080->1080
           SECRET_PASS="CiTestSecretPass999!"
           OUT="$(printf '198.18.0.10:01080:myuser:%s\nN\n' "${SECRET_PASS}" | bash scripts/vps-deploy-singbox.sh --install 2>&1)"
-          ! grep -q "${SECRET_PASS}" <<< "${OUT}"
-          [[ "$(jq -r '.outbounds[0].server_port' "${WORK}/etc/config.json")" == "1080" ]]
-          ! bash scripts/vps-deploy-singbox.sh --install --non-interactive >/dev/null 2>&1
+          if grep -q "${SECRET_PASS}" <<< "${OUT}"; then echo "FAIL: secret echoed"; exit 1; fi
+          [[ "$(jq -r '.outbounds[0].server_port' "${WORK}/etc/config.json")" == "1080" ]] || { echo "FAIL: port 01080"; exit 1; }
 
+          # 2. Managed instance rejects plain --install
+          if bash scripts/vps-deploy-singbox.sh --install --non-interactive >/dev/null 2>&1; then
+            echo "FAIL: plain --install should fail on managed instance"; exit 1
+          fi
+
+          # 3. Trusted cert & SNI preserved on --rotate-password
           cp "${WORK}/etc/certs/cert.pem" "${WORK}/certs/trusted.crt"
           cp "${WORK}/etc/certs/private.key" "${WORK}/certs/trusted.key"
           ISP_HOST="198.18.0.10" ISP_PORT="1080" ISP_USER="u" ISP_PASS="p" \
             bash scripts/vps-deploy-singbox.sh --install --force-reinstall --non-interactive --sni "my.example.com" --cert "${WORK}/certs/trusted.crt" --key "${WORK}/certs/trusted.key" >/dev/null
           bash scripts/vps-deploy-singbox.sh --rotate-password --non-interactive >/dev/null
-          [[ "$(jq -r '.inbounds[0].tls.server_name' "${WORK}/etc/config.json")" == "my.example.com" ]]
-          [[ "$(jq -r '.inbounds[0].tls.certificate_path' "${WORK}/etc/config.json")" == "${WORK}/certs/trusted.crt" ]]
+          [[ "$(jq -r '.inbounds[0].tls.server_name' "${WORK}/etc/config.json")" == "my.example.com" ]] || { echo "FAIL: SNI lost"; exit 1; }
+          [[ "$(jq -r '.inbounds[0].tls.certificate_path' "${WORK}/etc/config.json")" == "${WORK}/certs/trusted.crt" ]] || { echo "FAIL: cert lost"; exit 1; }
 
+          # 4. systemctl enable failure triggers full rollback
           OLD_PASS="$(jq -r '.inbounds[0].users[0].password' "${WORK}/etc/config.json")"
-          ! MOCK_FAIL_ENABLE=1 bash scripts/vps-deploy-singbox.sh --rotate-password --non-interactive >/dev/null 2>&1
-          [[ "$(jq -r '.inbounds[0].users[0].password' "${WORK}/etc/config.json")" == "${OLD_PASS}" ]]
+          if MOCK_FAIL_ENABLE=1 bash scripts/vps-deploy-singbox.sh --rotate-password --non-interactive >/dev/null 2>&1; then
+            echo "FAIL: enable failure must exit non-zero"; exit 1
+          fi
+          [[ "$(jq -r '.inbounds[0].users[0].password' "${WORK}/etc/config.json")" == "${OLD_PASS}" ]] || { echo "FAIL: rollback password mismatch"; exit 1; }
 
-          ! MOCK_FAIL_STOP=1 bash scripts/vps-deploy-singbox.sh --uninstall --non-interactive >/dev/null 2>&1
+          # 5. Uninstall aborts on stop/disable failure and keeps managed marker; succeeds preserving unrelated.txt
+          if MOCK_FAIL_STOP=1 bash scripts/vps-deploy-singbox.sh --uninstall --non-interactive >/dev/null 2>&1; then
+            echo "FAIL: uninstall should abort on stop failure"; exit 1
+          fi
+          if MOCK_FAIL_DISABLE=1 bash scripts/vps-deploy-singbox.sh --uninstall --non-interactive >/dev/null 2>&1; then
+            echo "FAIL: uninstall should abort on disable failure"; exit 1
+          fi
+          [[ -f "${WORK}/etc/.claude-sg-managed" ]] || { echo "FAIL: marker lost after failed uninstall"; exit 1; }
+
           bash scripts/vps-deploy-singbox.sh --uninstall --non-interactive >/dev/null
-          [[ -f "${WORK}/etc/unrelated.txt" ]]
-          ! bash scripts/vps-deploy-singbox.sh --uninstall --non-interactive >/dev/null 2>&1
-          echo "All CI Bash fault-injection tests passed!"
+          [[ -f "${WORK}/etc/unrelated.txt" ]] || { echo "FAIL: unrelated.txt deleted"; exit 1; }
+          if bash scripts/vps-deploy-singbox.sh --uninstall --non-interactive >/dev/null 2>&1; then
+            echo "FAIL: unmanaged uninstall should fail"; exit 1
+          fi
+          echo "All CI explicit Bash fault-injection tests passed!"
           TEST
+
+      - name: Validate Clash YAML template & rendered output structure (default + 9443)
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys
+
+          tpl = pathlib.Path("configs/clash-verge-sg.template.yaml").read_text(encoding="utf-8")
+          for marker in ("<VPS_IP>", "<TROJAN_PASSWORD>", "# [OPTIONAL_DIRECT_9443_PROXY]", "# [OPTIONAL_DIRECT_9443_GROUP]"):
+              if marker not in tpl:
+                  print(f"::error::Missing template marker: {marker}")
+                  sys.exit(1)
+
+          def render(include_9443: bool) -> str:
+              c = tpl
+              if include_9443:
+                  block = '\n  - name: "SG-VPS-Direct-9443"\n    type: trojan\n    server: "<VPS_IP>"\n    port: 9443\n    password: "<TROJAN_PASSWORD>"\n    sni: "www.cloudflare.com"\n    skip-cert-verify: true\n    udp: true\n'
+                  c = c.replace("# [OPTIONAL_DIRECT_9443_PROXY]", block)
+                  c = c.replace("# [OPTIONAL_DIRECT_9443_GROUP]", '      - "SG-VPS-Direct-9443"')
+              else:
+                  c = c.replace("# [OPTIONAL_DIRECT_9443_PROXY]", "")
+                  c = c.replace("# [OPTIONAL_DIRECT_9443_GROUP]", "")
+              return c.replace("<VPS_IP>", "198.18.0.2").replace("<TROJAN_PASSWORD>", "dummy-pass")
+
+          import yaml
+          default_doc = yaml.safe_load(render(False))
+          assert [p["name"] for p in default_doc["proxies"]] == ["SG-ISP-443", "SG-ISP-8443"], "Default proxies mismatch"
+          groups = {g["name"]: g["proxies"] for g in default_doc["proxy-groups"]}
+          assert "Proxy" in groups and "SG-Auto" in groups, "Missing proxy-groups"
+          assert "SG-VPS-Direct-9443" not in groups["Proxy"], "9443 leaked into default Proxy group"
+          assert default_doc["rules"][-1] == "MATCH,Proxy", "Missing MATCH,Proxy rule"
+
+          direct_doc = yaml.safe_load(render(True))
+          assert [p["name"] for p in direct_doc["proxies"]] == ["SG-ISP-443", "SG-ISP-8443", "SG-VPS-Direct-9443"]
+          direct_groups = {g["name"]: g["proxies"] for g in direct_doc["proxy-groups"]}
+          assert "SG-VPS-Direct-9443" in direct_groups["Proxy"]
+          assert direct_doc["rules"][-1] == "MATCH,Proxy"
+          print("Clash YAML structure validation passed (default + 9443)!")
+          PY
 
       - name: Validate Windows script encodings & line endings (PS1 BOM+CRLF, CMD no-BOM+CRLF)
         run: |
@@ -108,11 +167,6 @@ jobs:
               sys.exit(1)
           print("Windows script encoding & CRLF check passed!")
           PY
-
-      - name: Validate Clash YAML template placeholders
-        run: |
-          grep -q "<VPS_IP>" configs/clash-verge-sg.template.yaml
-          grep -q "<TROJAN_PASSWORD>" configs/clash-verge-sg.template.yaml
 
       - name: Check for forbidden private keys or local secret files
         run: |
@@ -142,7 +196,7 @@ jobs:
               if not path.is_file() or ".git" in path.parts:
                   continue
               try:
-                  text = path.read_text(encoding="utf-8")
+                  text = path.read_text(encoding="utf-8-sig")
               except UnicodeDecodeError:
                   continue
               for lineno, line in enumerate(text.splitlines(), 1):

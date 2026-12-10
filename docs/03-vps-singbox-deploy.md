@@ -38,17 +38,17 @@ ssh root@<VPS_IP>
 
 ## 3. 一键拉取并部署 `sing-box`
 
-确认提示符已是 `root@...:~#` 后，直接复制以下 3 行命令拉取固定版本 `v1.5.0` 并运行：
+确认提示符已是 `root@...:~#` 后，直接复制以下 3 行命令拉取固定版本 `v1.6.0` 并运行：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/huoying1000/claude-sg-clean-setup/v1.5.0/scripts/vps-deploy-singbox.sh -o vps-deploy-singbox.sh
+curl -fsSL https://raw.githubusercontent.com/huoying1000/claude-sg-clean-setup/v1.6.0/scripts/vps-deploy-singbox.sh -o vps-deploy-singbox.sh
 chmod +x vps-deploy-singbox.sh
 sudo ./vps-deploy-singbox.sh
 ```
 
-脚本 v1.5.0 内置事务级防护与运维能力：
+脚本 v1.6.0 内置事务级防护与运维能力：
 1. **托管所有权保护与文件锁**：仅修改/卸载带 `/etc/sing-box/.claude-sg-managed` 标记的清单内文件，绝不误覆盖或误删服务器上已有其他服务或目录内无关文件；已托管实例重跑 `--install` 默认拒绝覆盖防误刷密码。
-2. **先验上游再切换 + 失败全量回滚**：切换配置前先通过上游静态 ISP SOCKS5 实测 `api.anthropic.com/cdn-cgi/trace`，不通或非目标地区直接非零退出且不动现网；写入、UFW、`systemctl enable/restart` 任一步失败自动回滚全部状态。
+2. **先验上游再切换 + 事务回滚与救援备份**：切换配置前先通过上游静态 ISP SOCKS5 实测 `api.anthropic.com/cdn-cgi/trace`，不通或非目标地区直接非零退出且不动现网；写入、凭据、UFW、`systemctl enable/restart` 任一步失败触发回滚（若回滚自身部分失败，会保留 700 权限的恢复备份目录并返回独立退出码 `3`）。
 3. **不回显安全输入 + 保留真实证书**：整行粘贴 `IP:端口:用户名:密码` 隐藏不回显且绝不在日志中打印明文；首次安装默认不开启 `9443` 直出，`--update-isp` / `--rotate-password` 完整继承原 SNI、证书路径与 9443 状态。
 4. **连接凭据与防 SSH 断线**：凭据安全写入 `/root/sing-box-credentials.txt`（600 权限，默认不回显明文密码）。若本机开着 Clash TUN 通过本 VPS 连 SSH，重启瞬间可能出现 `Connection reset` 断线，属正常现象，重连后执行：
    ```bash

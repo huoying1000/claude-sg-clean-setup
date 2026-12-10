@@ -1,25 +1,29 @@
-# 01. 新加坡独享静态 ISP 选购避坑与社区实测榜
+# 01. 新加坡独享静态 ISP 选购下单指南与社区实测榜
 
 搭建 Claude 稳定环境的第一道关就是出口 IP。IP 质量不达标，后续代理和浏览器再怎么调优都可能触发风控。
 
 ---
 
-## 1. 选 IP 的三条铁律与加价项防坑
+## 1. 3 分钟傻瓜选型下单指南（照着选不踩坑）
 
-1. **严禁使用旋转住宅代理（Rotating Residential）**
-   - 旋转住宅代理每次请求或每隔几分钟都会切换出口 IP，在 Claude / Anthropic 的风控模型中属于高危红线，极易触发封号（哪怕客服主动推荐旋转住宅也不要买）。
-   - 必须购买**独享静态 ISP（Dedicated Static Residential / ISP Proxy）**，确保长期固定同一个新加坡 IP。
-2. **警惕购买页默认陷阱与致命加价项**
-   - **默认套餐陷阱**：在 Webshare 等平台，首页默认展示的是 `Shared Datacenter`（共享机房），需进入 `All Plans` 手动选择 `Static Residential + Dedicated`。
-   - **致命反效果加价项**：千万不要勾选 `Fresh IPs every renewal (+10%)`（每次续费自动换新 IP）——定期换 IP 对 Claude 账号反而是高危风控触发器！
-   - **非必要加价项**：如 `Extra Requirements (+30%)` 等高溢价附加项通常没有必要花冤枉钱。
-   - **市场真相预期**：全网平价新加坡静态家宽资源极少，大量低价套餐本质上是托管机房或盲盒，切勿盲目冲低价反复交学费。
-3. **分清两种 CleanIP 检测，先验货再上车**
-   - **买后立刻验货（无需连上代理）**：拿到 `IP:端口:用户名:密码` 后，直接把 IP 粘贴进以下网页查纯净度：
-     - 住宅属性检测：`https://cleanip.io/residential-ip-check`
-     - 综合风险检测：`https://cleanip.io/ip-risk-check`
-     - 验收标准：综合 **80+（A 级）**、非机房 / VPN / Proxy / Hosting 标记、邻居号段干净。
-   - **全套配好后的体检（需连上代理）**：`https://cleanip.io/claude` 用于第 5 步在英文 Chrome 分身中综合检测时区、语言、DNS、WebRTC 与出口 IP。
+### ① 下单前认准这 4 个关键词（缺一不可）
+- **协议**：必须支持 **`SOCKS5`**（不要只给 HTTP 的）。
+- **类型**：必须是 **`Static Residential` / `Static ISP` + `Dedicated`（独享静态住宅/ISP）**。
+- **地区**：**`Singapore (SG)`**（与北京时间同 UTC+8、延迟低、便于新加坡区 Google Play 订阅）。
+- **计费**：优先**月付单 IP**，且支持买后免费换 IP 或退款（千万别一上来年付开盲盒）。
+
+### ② 下单页面 3 个必躲勾选项
+- ❌ **别买默认首页推的 `Shared Datacenter`（共享机房）**：如 Webshare 等平台首页默认展示机房段，需点进 `All Plans` 手动选 `Static Residential + Dedicated`。
+- ❌ **别买 `Rotating Residential`（旋转住宅）**：IP 频繁跳变极易触发风控，哪怕客服主动推荐也不要买。
+- ❌ **别勾 `Fresh IPs every renewal (+10%)`（每次续费自动换新 IP）**：定期换 IP 是反效果；`Extra Requirements (+30%)` 等高溢价项一般也无必要。
+- **市场真相预期**：全网平价新加坡静态家宽资源稀缺，大量低价套餐本质上是托管机房或盲盒，务必先买 1 个月单 IP 验货。
+
+### ③ 买到后 30 秒验货实操（无需连代理）
+拿到后台生成的 `IP:端口:用户名:密码` 后，直接把 **IP 部分**（不含端口密码）贴进两个网页检测：
+- 住宅属性：`https://cleanip.io/residential-ip-check`
+- 综合风险：`https://cleanip.io/ip-risk-check`
+- **看 3 项结果**：Type 为 `ISP` / `Residential`（非 `Hosting`/`Datacenter`）、综合评分 **80+（A 级）**、邻居号段干净。若不达标立刻联系客服换段或退款，**不要拿不达标的 IP 去配 VPS**。
+- （注：`https://cleanip.io/claude` 是全套配好连上代理后，在第 5 步英文 Chrome 分身中做综合体检用的。）
 
 ---
 
@@ -48,11 +52,11 @@
 
 ## 4. 账号迁移、支付与常见焦虑 FAQ
 
-- **Q1：老账号原本用公共机场，迁移到新独享新加坡静态 IP 会不会触发封号？**
-  - **不会更危险，反而更安全**。从多人共享的公共机场升级到同地区（新加坡）独享静态 ISP 且长期固定不横跳，是风控模型偏好的正向信号；首次切换时偶发一次 Cloudflare 人机验证属于正常现象。
+- **Q1：老账号原本用公共机场，迁移到独享新加坡静态 IP 会有问题吗？**
+  - 从多人共享 IP 切换到固定独享 IP 通常更有利于减少共享出口噪声（首次切换偶发 Cloudflare 人机验证属正常）；但任何网络架构都无法做出官方不风控的绝对保证，请遵守 [Anthropic 官方支持地区与服务条款](https://www.anthropic.com/legal/supported-regions)。
 - **Q2：订阅支付怎么选？需不需要另外买“指纹浏览器”？**
   - 网页端直接绑跨境信用卡容易触发支付风控，推荐通过**新加坡区 Google Play** 开通订阅（约 `30 SGD / 月` 自动续费）。
-  - 走 Google Play 订阅后**不需要额外购买指纹浏览器**；后续切节点或换本机环境时也无需更改 Google 账号地区，保持自动续费即可。
+  - 走 Google Play 订阅后通常**不需要额外购买指纹浏览器**；后续切节点或换本机环境时也无需更改 Google 账号地区，保持自动续费即可。
 
 ---
 

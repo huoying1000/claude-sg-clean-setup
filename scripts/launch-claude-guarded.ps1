@@ -182,15 +182,21 @@ if (-not $AllowWithoutFirewall) {
         if ($activeCategories.Count -eq 0) { $activeCategories = @("Public", "Private") }
 
         foreach ($cat in $activeCategories) {
-            $prof = Get-NetFirewallProfile -Name $cat -ErrorAction Stop
+            $prof = Get-NetFirewallProfile -PolicyStore ActiveStore -Name $cat -ErrorAction Stop
             if (-not $prof.Enabled) {
-                Show-Alert "当前活动网络对应的 Windows 防火墙配置 ($cat) 已关闭，隔离规则无法生效！已阻止启动。"
+                Show-Alert "当前活动网络对应的 ActiveStore 防火墙配置 ($cat) 已关闭，隔离规则无法生效！已阻止启动。"
                 exit 1
             }
         }
 
         $fwRules = @(Get-NetFirewallRule -PolicyStore ActiveStore -Group "ClaudeSG-Desktop-Isolation" -ErrorAction Stop | Where-Object {
-            $_.Enabled -eq "True" -and $_.Direction -eq "Outbound" -and $_.Action -eq "Block"
+            if ($_.Enabled -ne "True" -or $_.Direction -ne "Outbound" -or $_.Action -ne "Block") { return $false }
+            $pStr = "$($_.Profile)"
+            if ($pStr -eq "Any") { return $true }
+            foreach ($cat in $activeCategories) {
+                if ($pStr -notmatch "\b$cat\b") { return $false }
+            }
+            return $true
         })
     } catch {
         Show-Alert "无法验证 ActiveStore 防火墙策略（$($_.Exception.Message)）。安全起见已阻止启动。"

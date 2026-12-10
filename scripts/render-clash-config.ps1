@@ -1,10 +1,10 @@
 ﻿<#
 .SYNOPSIS
-    生成本地 Clash Verge Rev 配置文件 v1.5.0（支持受信任证书 -VerifyCert / -Sni、按节点名精确裁剪 9443、唯一暂存原子写入、非交互严校验）。
+    生成本地 Clash Verge Rev 配置文件 v1.6.0（安全锚点插值、结构断言校验、支持受信任证书 -VerifyCert / -Sni）。
 .EXAMPLE
-    # AI 非交互调用（通过环境变量传密码，默认不打印明文链接）
-    $env:TROJAN_PASSWORD = "<PASS>"
-    powershell -ExecutionPolicy Bypass -File .\scripts\render-clash-config.ps1 -VpsIp "<VPS_IP>" -NonInteractive -NoPause
+    # 新手双击 scripts\2-render-clash-config.cmd 交互式安全生成（密码隐藏不回显）
+    # 进阶参数：
+    powershell -ExecutionPolicy Bypass -File .\scripts\render-clash-config.ps1 -VpsIp "<VPS_IP>" -Sni "your.domain.com" -VerifyCert
 #>
 
 [CmdletBinding()]
@@ -25,10 +25,10 @@ $RepoRoot = Split-Path -Parent $ScriptDir
 $TemplatePath = Join-Path $RepoRoot "configs\clash-verge-sg.template.yaml"
 $OutputPath = Join-Path $RepoRoot "configs\clash-verge-sg.yaml"
 
-if (-not (Test-Path $TemplatePath)) { Write-Error "未找到模板文件: $TemplatePath"; exit 1 }
+if (-not (Test-Path -LiteralPath $TemplatePath)) { Write-Error "未找到模板文件: $TemplatePath"; exit 1 }
 
 Write-Host "============================================================" -ForegroundColor Cyan
-Write-Host "  Clash Verge Rev 本地配置一键生成器 v1.5.0" -ForegroundColor Cyan
+Write-Host "  Clash Verge Rev 本地配置一键生成器 v1.6.0" -ForegroundColor Cyan
 Write-Host "============================================================" -ForegroundColor Cyan
 
 if (-not $VpsIp) {
@@ -67,37 +67,64 @@ if (-not $Sni -or $Sni -notmatch '^[a-zA-Z0-9.-]+$') {
 }
 
 $escapedPass = $TrojanPassword.Replace('\', '\\').Replace('"', '\"')
-$content = Get-Content -Path $TemplatePath -Raw -Encoding UTF8
+$skipVerifyVal = if ($VerifyCert) { "false" } else { "true" }
+$content = Get-Content -LiteralPath $TemplatePath -Raw -Encoding UTF8
 
-# 按节点名精确移除 9443 节点块及其引用（不依赖注释文案）
-if (-not $IncludeDirect9443) {
-    $content = [regex]::Replace($content, '(?ms)^\s*-\s*name:\s*"SG-VPS-Direct-9443"\r?\n(?:\s+(?!-\s*name:)[^\r\n]*\r?\n?)*', '')
-    $content = [regex]::Replace($content, '(?m)^\s*-\s*"SG-VPS-Direct-9443"\r?\n?', '')
+# 仅在显式指定 -IncludeDirect9443 时在安全锚点插入 9443 节点与引用，绝不做跨行正则删除
+if ($IncludeDirect9443) {
+    $directProxyBlock = @"
+
+  - name: "SG-VPS-Direct-9443"
+    type: trojan
+    server: "<VPS_IP>"
+    port: 9443
+    password: "<TROJAN_PASSWORD>"
+    sni: "www.cloudflare.com"
+    skip-cert-verify: true
+    udp: true
+"@
+    $content = $content.Replace("# [OPTIONAL_DIRECT_9443_PROXY]", $directProxyBlock)
+    $content = $content.Replace("# [OPTIONAL_DIRECT_9443_GROUP]", '      - "SG-VPS-Direct-9443"')
+} else {
+    $content = $content.Replace("# [OPTIONAL_DIRECT_9443_PROXY]", "")
+    $content = $content.Replace("# [OPTIONAL_DIRECT_9443_GROUP]", "")
 }
 
-# 替换 SNI 与证书校验模式
-$content = [regex]::Replace($content, 'sni:\s*"www\.cloudflare\.com"', "sni: `"$Sni`"")
-if ($VerifyCert) {
-    $content = [regex]::Replace($content, 'skip-cert-verify:\s*true', 'skip-cert-verify: false')
-}
-
+$content = $content.Replace('sni: "www.cloudflare.com"', "sni: `"$Sni`"")
+$content = $content.Replace('skip-cert-verify: true', "skip-cert-verify: $skipVerifyVal")
 $rendered = $content.Replace("<VPS_IP>", $VpsIp).Replace("<TROJAN_PASSWORD>", $escapedPass)
+
+# 写盘前强制结构断言：确保所有核心块完整存在且无残留占位符
 if ($rendered -match '<VPS_IP>|<TROJAN_PASSWORD>') {
     Write-Error "模板渲染校验失败：仍存在未替换的占位符。"; exit 1
 }
+$requiredMarkers = @(
+    'proxies:',
+    'name: "SG-ISP-443"',
+    'name: "SG-ISP-8443"',
+    'proxy-groups:',
+    'name: "Proxy"',
+    'name: "SG-Auto"',
+    'rules:',
+    '- MATCH,Proxy'
+)
+foreach ($m in $requiredMarkers) {
+    if ($rendered.IndexOf($m) -lt 0) {
+        Write-Error "模板渲染结构校验失败：缺少关键配置段 '$m'，已中止写入！"; exit 1
+    }
+}
 
-# 使用唯一暂存文件名原子写入无 BOM UTF-8
 $tmpPath = "$OutputPath.$([guid]::NewGuid().ToString('N')).tmp"
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 try {
     [System.IO.File]::WriteAllText($tmpPath, $rendered, $utf8NoBom)
-    Move-Item -Path $tmpPath -Destination $OutputPath -Force
+    Move-Item -LiteralPath $tmpPath -Destination $OutputPath -Force
 } catch {
-    Remove-Item -Path $tmpPath -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $tmpPath -ErrorAction SilentlyContinue
     throw
 }
 
-Write-Host "`n[OK] 已原子写入本地配置文件（无 BOM UTF-8，skip-cert-verify=$(if ($VerifyCert) {'false'} else {'true'})，SNI=$Sni）：" -ForegroundColor Green
+Write-Host "`n[OK] 已写入并通过结构校验（无 BOM UTF-8，skip-cert-verify=$skipVerifyVal，SNI=$Sni）：" -ForegroundColor Green
 Write-Host "     $OutputPath" -ForegroundColor White
 
 Write-Host "`n--- 接下来在 Clash Verge Rev 只需 3 步 ---" -ForegroundColor Green

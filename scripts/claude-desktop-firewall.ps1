@@ -65,10 +65,10 @@ function Decode-PathsPayload {
     $validated = New-Object System.Collections.Generic.List[string]
     foreach ($item in $arr) {
         $p = [string]$item
-        if (-not $p -or -not (Test-Path $p)) {
-            throw "提权后校验路径失败，文件不存在：$p"
+        if (-not $p -or -not (Test-Path -LiteralPath $p -PathType Leaf) -or ([System.IO.Path]::GetExtension($p).ToLowerInvariant() -ne ".exe")) {
+            throw "提权后校验路径失败，目标不是有效的 .exe 文件：$p"
         }
-        $validated.Add((Resolve-Path $p).Path)
+        $validated.Add((Resolve-Path -LiteralPath $p).Path)
     }
     return @($validated | Select-Object -Unique)
 }
@@ -123,7 +123,7 @@ switch ($Action) {
         if ($rules.Count -gt 0) {
             foreach ($r in $rules) {
                 $appFilter = $r | Get-NetFirewallApplicationFilter
-                [PSCustomObject]@{ DisplayName = $r.DisplayName; Enabled = $r.Enabled; Direction = $r.Direction; Action = $r.Action; Program = $appFilter.Program }
+                [PSCustomObject]@{ DisplayName = $r.DisplayName; Enabled = $r.Enabled; Direction = $r.Direction; Action = $r.Action; Profile = $r.Profile; Program = $appFilter.Program }
             }
         } else {
             Write-Host "当前 ActiveStore 中未检测到 Claude Desktop 防火墙隔离规则。" -ForegroundColor Yellow
@@ -149,7 +149,7 @@ switch ($Action) {
 
         $oldRules = @(Get-NetFirewallRule -Group $RuleGroup -ErrorAction SilentlyContinue)
         $batchId = [guid]::NewGuid().ToString("N").Substring(0, 8)
-        $createdNames = New-Object System.Collections.Generic.List[string]
+        $createdMap = @{}
 
         try {
             $idx = 0
@@ -160,17 +160,22 @@ switch ($Action) {
                 $v6Name = "ClaudeSG_Block_v6_${batchId}_${idx}"
 
                 New-NetFirewallRule -Name $v4Name -DisplayName "$RuleBlockPrefix (IPv4 #$idx)" -Group $RuleGroup -Direction Outbound -Action Block -Program $exePath -RemoteAddress $RequiredIpv4Ranges -Profile Any -Enabled True | Out-Null
-                $createdNames.Add($v4Name)
+                $createdMap[$v4Name] = $exePath
 
                 New-NetFirewallRule -Name $v6Name -DisplayName "$RuleBlockPrefix (IPv6 #$idx)" -Group $RuleGroup -Direction Outbound -Action Block -Program $exePath -RemoteAddress @($RequiredIpv6Range) -Profile Any -Enabled True | Out-Null
-                $createdNames.Add($v6Name)
+                $createdMap[$v6Name] = $exePath
             }
 
-            # 在 ActiveStore 中核验所有新规则已生效且完整覆盖地址段，通过后再删旧规则
-            foreach ($cn in $createdNames) {
+            # 在 ActiveStore 中完整核验新规则：启用、Outbound、Block、Profile=Any、Program 精确匹配、完整地址段
+            foreach ($cn in $createdMap.Keys) {
+                $expectedProg = $createdMap[$cn].ToLowerInvariant()
                 $verify = Get-NetFirewallRule -PolicyStore ActiveStore -Name $cn -ErrorAction Stop
-                if ($verify.Enabled -ne "True" -or $verify.Action -ne "Block" -or $verify.Direction -ne "Outbound") {
-                    throw "规则 $cn 在 ActiveStore 状态校验失败"
+                if ($verify.Enabled -ne "True" -or $verify.Action -ne "Block" -or $verify.Direction -ne "Outbound" -or "$($verify.Profile)" -ne "Any") {
+                    throw "规则 $cn 在 ActiveStore 状态或 Profile 校验失败 (Profile=$($verify.Profile))"
+                }
+                $af = $verify | Get-NetFirewallApplicationFilter -ErrorAction Stop
+                if (-not $af.Program -or $af.Program.ToLowerInvariant() -ne $expectedProg) {
+                    throw "规则 $cn 的 Program 绑定校验失败"
                 }
                 $addr = $verify | Get-NetFirewallAddressFilter -ErrorAction Stop
                 $remotes = @($addr.RemoteAddress)
@@ -188,7 +193,7 @@ switch ($Action) {
             }
         } catch {
             Write-Host "[ERROR] 新规则安装或 ActiveStore 校验失败，正在回滚本次新建项（保留原有规则）：$($_.Exception.Message)" -ForegroundColor Red
-            foreach ($cn in $createdNames) {
+            foreach ($cn in $createdMap.Keys) {
                 Remove-NetFirewallRule -Name $cn -ErrorAction SilentlyContinue
             }
             exit 1

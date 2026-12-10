@@ -242,7 +242,11 @@ prompt_isp_info() {
     ISP_PORT="${ISP_PORT:-}"
     ISP_USER="${ISP_USER:-}"
     ISP_PASS="${ISP_PASS:-}"
-    ENABLE_DIRECT="${DIRECT_OVERRIDE:-${ENABLE_DIRECT:-${default_direct}}}"
+    if [[ "${MODE}" == "update-isp" ]]; then
+      ENABLE_DIRECT="${DIRECT_OVERRIDE:-${default_direct}}"
+    else
+      ENABLE_DIRECT="${DIRECT_OVERRIDE:-${ENABLE_DIRECT:-${default_direct}}}"
+    fi
   else
     echo ""
     echo "------------------------------------------------------------"
@@ -477,19 +481,16 @@ apply_transaction() {
   fi
   build_config_in_stage "${GLOBAL_STAGE_DIR}/final.json" "${trojan_pass}" "${isp_host}" "${isp_port}" "${isp_user}" "${isp_pass}" "${enable_direct}" "${sni_host}" "${target_cert}" "${target_key}"
 
-  # 备份原状态与服务状态
+  # 备份原状态与服务状态（证书与私钥分别记录）
   local backup_dir="${GLOBAL_STAGE_DIR}/backup"
   mkdir -p "${backup_dir}"
-  local had_config="false" had_certs="false" had_cred="false" had_marker="false"
+  local had_config="false" had_cert="false" had_key="false" had_cred="false" had_marker="false"
   local was_enabled="false" was_active="false"
   local added_ufw_ports=()
 
   if [[ -f "${CONFIG_FILE}" ]]; then cp -p "${CONFIG_FILE}" "${backup_dir}/config.json"; had_config="true"; fi
-  if [[ -f "${DEFAULT_CERT_FILE}" && -f "${DEFAULT_KEY_FILE}" ]]; then
-    cp -p "${DEFAULT_CERT_FILE}" "${backup_dir}/cert.pem"
-    cp -p "${DEFAULT_KEY_FILE}" "${backup_dir}/private.key"
-    had_certs="true"
-  fi
+  if [[ -f "${DEFAULT_CERT_FILE}" ]]; then cp -p "${DEFAULT_CERT_FILE}" "${backup_dir}/cert.pem"; had_cert="true"; fi
+  if [[ -f "${DEFAULT_KEY_FILE}" ]]; then cp -p "${DEFAULT_KEY_FILE}" "${backup_dir}/private.key"; had_key="true"; fi
   if [[ -f "${CRED_FILE}" ]]; then cp -p "${CRED_FILE}" "${backup_dir}/cred.txt"; had_cred="true"; fi
   if [[ -f "${MANAGED_MARKER}" ]]; then cp -p "${MANAGED_MARKER}" "${backup_dir}/marker"; had_marker="true"; fi
   if systemctl is-enabled sing-box >/dev/null 2>&1; then was_enabled="true"; fi
@@ -498,16 +499,19 @@ apply_transaction() {
   rollback_all() {
     local rb_err="false"
     echo "[*] 正在执行统一事务回滚，恢复变更前状态..." >&2
-    if [[ "${had_config}" == "true" ]]; then cp -p "${backup_dir}/config.json" "${CONFIG_FILE}" || rb_err="true"; else rm -f "${CONFIG_FILE}"; fi
-    if [[ "${had_certs}" == "true" ]]; then
-      mkdir -p "${CERT_DIR}"
-      cp -p "${backup_dir}/cert.pem" "${DEFAULT_CERT_FILE}" || rb_err="true"
-      cp -p "${backup_dir}/private.key" "${DEFAULT_KEY_FILE}" || rb_err="true"
+    if [[ "${had_config}" == "true" ]]; then cp -p "${backup_dir}/config.json" "${CONFIG_FILE}" || rb_err="true"; else rm -f "${CONFIG_FILE}" || rb_err="true"; fi
+    if [[ "${had_cert}" == "true" ]]; then
+      mkdir -p "${CERT_DIR}" && cp -p "${backup_dir}/cert.pem" "${DEFAULT_CERT_FILE}" || rb_err="true"
     elif [[ "${tls_mode}" == "self-signed-no-domain" ]]; then
-      rm -f "${DEFAULT_CERT_FILE}" "${DEFAULT_KEY_FILE}"
+      rm -f "${DEFAULT_CERT_FILE}" || rb_err="true"
     fi
-    if [[ "${had_cred}" == "true" ]]; then cp -p "${backup_dir}/cred.txt" "${CRED_FILE}" || rb_err="true"; else rm -f "${CRED_FILE}"; fi
-    if [[ "${had_marker}" == "true" ]]; then cp -p "${backup_dir}/marker" "${MANAGED_MARKER}" || rb_err="true"; else rm -f "${MANAGED_MARKER}"; fi
+    if [[ "${had_key}" == "true" ]]; then
+      mkdir -p "${CERT_DIR}" && cp -p "${backup_dir}/private.key" "${DEFAULT_KEY_FILE}" || rb_err="true"
+    elif [[ "${tls_mode}" == "self-signed-no-domain" ]]; then
+      rm -f "${DEFAULT_KEY_FILE}" || rb_err="true"
+    fi
+    if [[ "${had_cred}" == "true" ]]; then cp -p "${backup_dir}/cred.txt" "${CRED_FILE}" || rb_err="true"; else rm -f "${CRED_FILE}" || rb_err="true"; fi
+    if [[ "${had_marker}" == "true" ]]; then cp -p "${backup_dir}/marker" "${MANAGED_MARKER}" || rb_err="true"; else rm -f "${MANAGED_MARKER}" || rb_err="true"; fi
     for p in "${added_ufw_ports[@]}"; do
       ufw delete allow "${p}/tcp" >/dev/null 2>&1 || rb_err="true"
     done
@@ -517,20 +521,26 @@ apply_transaction() {
     if [[ "${was_active}" == "true" ]]; then
       systemctl restart sing-box >/dev/null 2>&1 || rb_err="true"
     else
-      systemctl stop sing-box >/dev/null 2>&1 || true
+      systemctl stop sing-box >/dev/null 2>&1 || rb_err="true"
     fi
     if [[ "${rb_err}" == "true" ]]; then
-      echo "[ERROR] 回滚过程部分失败（恢复未完成），请手动核查 ${CONFIG_FILE} 与 systemctl status sing-box。" >&2
-    else
-      echo "[*] 事务回滚完成，已恢复变更前状态。" >&2
+      local rescue_dir
+      rescue_dir="$(dirname "${CRED_FILE}")/sing-box-rollback-rescue.$(date +%Y%m%d%H%M%S)"
+      mkdir -p "${rescue_dir}" && chmod 700 "${rescue_dir}" && cp -a "${backup_dir}/." "${rescue_dir}/" 2>/dev/null || true
+      echo "[ERROR] 回滚过程部分失败（恢复未完成）！已保留恢复备份至 ${rescue_dir} (700 权限)，请手动核查。" >&2
+      return 1
     fi
+    echo "[*] 事务回滚完成，已恢复变更前状态。" >&2
+    return 0
   }
 
   tx_abort() {
     local reason="$1"
     echo "[ERROR] 部署事务失败（${reason}），触发自动回滚！" >&2
     journalctl -u sing-box -n 25 --no-pager >&2 || true
-    rollback_all
+    if ! rollback_all; then
+      exit 3
+    fi
     exit 1
   }
 
@@ -540,7 +550,8 @@ apply_transaction() {
     install -m 600 "${stage_key}" "${target_key}" || tx_abort "写入私钥失败"
   fi
   install -m 600 "${GLOBAL_STAGE_DIR}/final.json" "${CONFIG_FILE}" || tx_abort "写入配置失败"
-  (printf 'managed_by=claude-sg-clean-setup\nversion=1.5.0\n' > "${MANAGED_MARKER}" && chmod 600 "${MANAGED_MARKER}") || tx_abort "写入托管标记失败"
+  printf 'managed_by=claude-sg-clean-setup\nversion=1.6.0\n' > "${MANAGED_MARKER}" || tx_abort "写入托管标记失败"
+  chmod 600 "${MANAGED_MARKER}" || tx_abort "设置托管标记权限失败"
 
   if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "^Status: active"; then
     echo "[*] 检测到 UFW 已处于启用状态，校验并放行实测 SSH 端口与 Trojan 端口..."
@@ -565,16 +576,20 @@ apply_transaction() {
     echo "[*] 本机 UFW 未启用（保持原状不强制开启）；请在云商安全组放行 TCP 443 / 8443。"
   fi
 
-  local pre_vps_ip
+  # 凭据文件原子写入与非空校验（绝不用子 shell 掩盖写入错误）
+  local pre_vps_ip cred_tmp
   pre_vps_ip="$(get_public_ipv4)"
-  (cat > "${CRED_FILE}" <<CRED
-VPS_IP=${pre_vps_ip:-UNKNOWN_FILL_MANUALLY}
-TROJAN_PASSWORD=${trojan_pass}
-PORTS=443,8443$( [[ "${enable_direct}" =~ ^[Yy]$ ]] && echo ",9443" )
-SNI=${sni_host}
-TLS_MODE=${tls_mode}
-CRED
-  chmod 600 "${CRED_FILE}") || tx_abort "写入凭据文件失败"
+  mkdir -p "$(dirname "${CRED_FILE}")" || tx_abort "创建凭据目录失败"
+  cred_tmp="$(mktemp "$(dirname "${CRED_FILE}")/.cred.XXXXXX")" || tx_abort "创建凭据临时文件失败"
+  chmod 600 "${cred_tmp}" || { rm -f "${cred_tmp}"; tx_abort "设置凭据临时文件权限失败"; }
+  printf 'VPS_IP=%s\nTROJAN_PASSWORD=%s\nPORTS=443,8443%s\nSNI=%s\nTLS_MODE=%s\n' \
+    "${pre_vps_ip:-UNKNOWN_FILL_MANUALLY}" \
+    "${trojan_pass}" \
+    "$( [[ "${enable_direct}" =~ ^[Yy]$ ]] && echo ",9443" || echo "" )" \
+    "${sni_host}" \
+    "${tls_mode}" > "${cred_tmp}" || { rm -f "${cred_tmp}"; tx_abort "写入凭据内容失败"; }
+  [[ -s "${cred_tmp}" ]] && grep -q "^TROJAN_PASSWORD=" "${cred_tmp}" || { rm -f "${cred_tmp}"; tx_abort "凭据内容校验失败"; }
+  mv -f "${cred_tmp}" "${CRED_FILE}" || { rm -f "${cred_tmp}"; tx_abort "原子替换凭据文件失败"; }
 
   echo "[*] 即将重启 sing-box 服务（凭据已写入 ${CRED_FILE}，600 权限）..."
   echo "    [提示] 若本机开着 Clash TUN 通过本 VPS 连 SSH，重启瞬间出现 Connection reset 属正常，重连后用 'ss -tlnp | grep sing-box' 验证即可。"
@@ -594,19 +609,23 @@ do_uninstall() {
     fi
   fi
   if ! systemctl stop sing-box; then
-    echo "[ERROR] 停止 sing-box 服务失败，已中止卸载！" >&2
+    echo "[ERROR] 停止 sing-box 服务失败，已中止卸载（保留托管标记以便重试）！" >&2
     exit 1
   fi
-  systemctl disable sing-box >/dev/null 2>&1 || true
-  # 仅删除本脚本清单内的文件，绝不 rm -rf 整个 CONFIG_DIR（保护用户目录中其他无关文件）
-  rm -f "${CONFIG_FILE}" "${DEFAULT_CERT_FILE}" "${DEFAULT_KEY_FILE}" "${MANAGED_MARKER}" "${CRED_FILE}"
+  if ! systemctl disable sing-box >/dev/null; then
+    echo "[ERROR] 禁用 sing-box 开机自启失败，已中止卸载（保留托管标记以便重试）！" >&2
+    exit 1
+  fi
+  # 先删除托管清单文件，最后才删除托管标记，确保失败时仍可安全重试
+  rm -f "${CONFIG_FILE}" "${DEFAULT_CERT_FILE}" "${DEFAULT_KEY_FILE}" "${CRED_FILE}"
   rmdir "${CERT_DIR}" 2>/dev/null || true
-  echo "[OK] 已停止 sing-box 并仅清理本脚本托管的清单内文件（未删除目录中其他文件，未改动 UFW）。"
+  rm -f "${MANAGED_MARKER}"
+  echo "[OK] 已停止并禁用 sing-box，且仅清理本脚本托管的清单内文件（未删除目录中其他文件，未改动 UFW）。"
   exit 0
 }
 
 echo "============================================================"
-echo "  sing-box 新加坡双端口 Trojan+TLS 事务级部署脚本 v1.5.0"
+echo "  sing-box 新加坡双端口 Trojan+TLS 事务级部署脚本 v1.6.0"
 echo "============================================================"
 
 if [[ "${MODE}" == "auto" && -f "${CONFIG_FILE}" ]]; then
