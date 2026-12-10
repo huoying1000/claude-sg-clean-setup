@@ -21,14 +21,14 @@
   powershell -ExecutionPolicy Bypass -File .\scripts\win-env-tune.ps1
   ```
 
-脚本会自动完成以下两项操作：
+脚本会自动完成以下两项操作（修改前自动备份原值到 `scripts/win-env-backup.local.json`，随时可运行 `win-env-tune.ps1 -Restore` 一键还原）：
 1. **切换系统时区为新加坡**：`tzutil /s "Singapore Standard Time"`
-   - 新加坡与北京时间同为 `UTC+8`，对日常使用零副作用，却能直接消除 CleanIP 时区不匹配的 30 分扣分。
+   - 新加坡与北京时间同为 `UTC+8`，可消除 CleanIP 时区不匹配扣分。
 2. **注册表全局关闭 IPv6**：
    - 向 `HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters` 写入 `DisabledComponents = 255`（DWORD）。
-   - 之所以不推荐在 `ncpa.cpl` 或逐网卡执行 `Disable-NetAdapterBinding`，是因为安装了 Clash / VPN 虚拟网卡后该命令常报 `Error 126 找不到指定的模块`。通过注册表全局禁用更彻底且无报错。
+   - 微软官方一般不建议全局禁用 IPv6；本方案仅在需要避免虚拟网卡/IPv6 泄漏时使用，若不想改动可加 `-SkipIpv6` 参数跳过。
 
-> **重要**：执行完毕后请**重启电脑**，让 IPv6 禁用彻底生效。
+> **重要**：若改动了 IPv6 设置，请保存好打开的文档后手动**重启电脑**使其生效。
 
 ### 2. 创建英文 Chrome 专属分身（不影响日常逛中文网页）
 

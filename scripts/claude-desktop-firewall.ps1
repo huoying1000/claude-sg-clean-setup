@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    Claude Desktop Windows 防火墙双栈（IPv4+IPv6）出站隔离管理脚本 v1.4（原用户路径预解析 + 先建后删原子切换）。
+    Claude Desktop Windows 防火墙双栈（IPv4+IPv6）出站隔离管理脚本 v1.5.0（Base64 JSON 跨 UAC 传参 + ActiveStore 全段校验 + 唯一批次先建后删）。
 .PARAMETER Action
     Install: 安装或无缺口刷新 IPv4+IPv6 防直连出站隔离规则
     Remove : 移除本工具安装的防火墙隔离规则
@@ -14,13 +14,15 @@ param(
     [string]$Action = "Status",
 
     [string]$ClaudeExePath = "",
-    [string[]]$ResolvedExePaths = @(),
+    [string]$EncodedPaths = "",
     [switch]$NoPause
 )
 
 $ErrorActionPreference = "Stop"
 $RuleGroup = "ClaudeSG-Desktop-Isolation"
 $RuleBlockPrefix = "ClaudeSG - Block Direct Outbound"
+$RequiredIpv4Ranges = @("0.0.0.0-126.255.255.255", "128.0.0.0-198.17.255.255", "198.19.0.0-255.255.255.255")
+$RequiredIpv6Range = "::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"
 
 function Find-AllClaudeExes {
     param([string]$CustomPath)
@@ -56,23 +58,37 @@ function Find-AllClaudeExes {
     return @($found | Select-Object -Unique)
 }
 
-# 提权前先在原用户上下文解析路径（防止标准账号 UAC 输另一管理员密码时 $env:LOCALAPPDATA 错位）
+function Decode-PathsPayload {
+    param([string]$Payload)
+    $jsonText = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Payload))
+    $arr = @($jsonText | ConvertFrom-Json)
+    $validated = New-Object System.Collections.Generic.List[string]
+    foreach ($item in $arr) {
+        $p = [string]$item
+        if (-not $p -or -not (Test-Path $p)) {
+            throw "提权后校验路径失败，文件不存在：$p"
+        }
+        $validated.Add((Resolve-Path $p).Path)
+    }
+    return @($validated | Select-Object -Unique)
+}
+
+# 提权前在原用户态解析路径，并以单一 Base64 JSON 字符串安全传给提权子进程（避开 PS 5.1 -File 数组传参限制）
 $currentPrincipal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
 if (($Action -eq "Install" -or $Action -eq "Remove") -and -not $currentPrincipal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    $preResolved = @()
+    $encoded = ""
     if ($Action -eq "Install") {
         $preResolved = @(Find-AllClaudeExes -CustomPath $ClaudeExePath)
         if ($preResolved.Count -eq 0) {
             Write-Error "未在当前用户目录找到 Claude.exe，请先安装 Claude Desktop 或通过 -ClaudeExePath 指定路径。"
             exit 1
         }
+        $jsonPayload = ConvertTo-Json -InputObject @($preResolved) -Compress
+        $encoded = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($jsonPayload))
     }
     Write-Host "正在请求管理员权限 (UAC)..." -ForegroundColor Yellow
     $argList = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$PSCommandPath`"", "-Action", $Action)
-    if ($preResolved.Count -gt 0) {
-        $joined = ($preResolved | ForEach-Object { "`"$_`"" }) -join ","
-        $argList += @("-ResolvedExePaths", $joined)
-    }
+    if ($encoded) { $argList += @("-EncodedPaths", $encoded) }
     if ($NoPause) { $argList += "-NoPause" }
     $proc = Start-Process -FilePath "powershell.exe" -Verb RunAs -ArgumentList $argList -Wait -PassThru
     exit $proc.ExitCode
@@ -103,14 +119,14 @@ switch ($Action) {
     }
 
     "Status" {
-        $rules = @(Get-NetFirewallRule -Group $RuleGroup -ErrorAction SilentlyContinue)
+        $rules = @(Get-NetFirewallRule -PolicyStore ActiveStore -Group $RuleGroup -ErrorAction SilentlyContinue)
         if ($rules.Count -gt 0) {
             foreach ($r in $rules) {
                 $appFilter = $r | Get-NetFirewallApplicationFilter
                 [PSCustomObject]@{ DisplayName = $r.DisplayName; Enabled = $r.Enabled; Direction = $r.Direction; Action = $r.Action; Program = $appFilter.Program }
             }
         } else {
-            Write-Host "当前未安装 Claude Desktop 防火墙隔离规则。" -ForegroundColor Yellow
+            Write-Host "当前 ActiveStore 中未检测到 Claude Desktop 防火墙隔离规则。" -ForegroundColor Yellow
         }
     }
 
@@ -125,56 +141,60 @@ switch ($Action) {
     }
 
     "Install" {
-        $exePaths = if ($ResolvedExePaths.Count -gt 0) { @($ResolvedExePaths) } else { @(Find-AllClaudeExes -CustomPath $ClaudeExePath) }
+        $exePaths = if ($EncodedPaths) { @(Decode-PathsPayload -Payload $EncodedPaths) } else { @(Find-AllClaudeExes -CustomPath $ClaudeExePath) }
         if ($exePaths.Count -eq 0) {
             Write-Error "未自动找到 Claude.exe，请先安装 Claude Desktop 或通过 -ClaudeExePath 指定路径。"
             exit 1
         }
 
         $oldRules = @(Get-NetFirewallRule -Group $RuleGroup -ErrorAction SilentlyContinue)
-        $batchTag = (Get-Date).ToString("yyyyMMddHHmmss")
+        $batchId = [guid]::NewGuid().ToString("N").Substring(0, 8)
         $createdNames = New-Object System.Collections.Generic.List[string]
 
-        $blockedIpv4Ranges = @("0.0.0.0-126.255.255.255", "128.0.0.0-198.17.255.255", "198.19.0.0-255.255.255.255")
-        $blockedIpv6Ranges = @("::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff")
-
         try {
-            # 先建新规则并校验全部生效，再删旧规则（中途失败仅清理新建项，绝不留裸奔缺口）
             $idx = 0
             foreach ($exePath in $exePaths) {
                 $idx++
                 Write-Host "绑定 IPv4+IPv6 隔离规则 -> $exePath" -ForegroundColor Cyan
-                $v4Name = "ClaudeSG_Block_v4_${batchTag}_${idx}"
-                $v6Name = "ClaudeSG_Block_v6_${batchTag}_${idx}"
+                $v4Name = "ClaudeSG_Block_v4_${batchId}_${idx}"
+                $v6Name = "ClaudeSG_Block_v6_${batchId}_${idx}"
 
-                New-NetFirewallRule -Name $v4Name -DisplayName "$RuleBlockPrefix (IPv4 #$idx)" -Group $RuleGroup -Direction Outbound -Action Block -Program $exePath -RemoteAddress $blockedIpv4Ranges -Profile Any -Enabled True | Out-Null
+                New-NetFirewallRule -Name $v4Name -DisplayName "$RuleBlockPrefix (IPv4 #$idx)" -Group $RuleGroup -Direction Outbound -Action Block -Program $exePath -RemoteAddress $RequiredIpv4Ranges -Profile Any -Enabled True | Out-Null
                 $createdNames.Add($v4Name)
 
-                New-NetFirewallRule -Name $v6Name -DisplayName "$RuleBlockPrefix (IPv6 #$idx)" -Group $RuleGroup -Direction Outbound -Action Block -Program $exePath -RemoteAddress $blockedIpv6Ranges -Profile Any -Enabled True | Out-Null
+                New-NetFirewallRule -Name $v6Name -DisplayName "$RuleBlockPrefix (IPv6 #$idx)" -Group $RuleGroup -Direction Outbound -Action Block -Program $exePath -RemoteAddress @($RequiredIpv6Range) -Profile Any -Enabled True | Out-Null
                 $createdNames.Add($v6Name)
             }
 
-            # 验证新规则全部存在且启用
+            # 在 ActiveStore 中核验所有新规则已生效且完整覆盖地址段，通过后再删旧规则
             foreach ($cn in $createdNames) {
-                $verify = Get-NetFirewallRule -Name $cn -ErrorAction Stop
+                $verify = Get-NetFirewallRule -PolicyStore ActiveStore -Name $cn -ErrorAction Stop
                 if ($verify.Enabled -ne "True" -or $verify.Action -ne "Block" -or $verify.Direction -ne "Outbound") {
-                    throw "规则 $cn 状态校验失败"
+                    throw "规则 $cn 在 ActiveStore 状态校验失败"
+                }
+                $addr = $verify | Get-NetFirewallAddressFilter -ErrorAction Stop
+                $remotes = @($addr.RemoteAddress)
+                if ($cn -like "*_v4_*") {
+                    foreach ($req in $RequiredIpv4Ranges) {
+                        if ($remotes -notcontains $req) { throw "规则 $cn 缺少 IPv4 段 $req" }
+                    }
+                } else {
+                    if ($remotes -notcontains $RequiredIpv6Range) { throw "规则 $cn 缺少 IPv6 阻断段" }
                 }
             }
 
-            # 新规则全部校验通过后，再移除旧规则
             if ($oldRules.Count -gt 0) {
                 $oldRules | Remove-NetFirewallRule -ErrorAction SilentlyContinue
             }
         } catch {
-            Write-Host "[ERROR] 安装新规则失败，正在回滚本次新建项（保留原有规则）：$($_.Exception.Message)" -ForegroundColor Red
+            Write-Host "[ERROR] 新规则安装或 ActiveStore 校验失败，正在回滚本次新建项（保留原有规则）：$($_.Exception.Message)" -ForegroundColor Red
             foreach ($cn in $createdNames) {
                 Remove-NetFirewallRule -Name $cn -ErrorAction SilentlyContinue
             }
             exit 1
         }
 
-        Write-Host "`n[完成] 已原子切换并验证 $($exePaths.Count) 个 Claude.exe 路径的 IPv4 + IPv6 双栈防直连规则。" -ForegroundColor Green
+        Write-Host "`n[完成] 已在 ActiveStore 验证并切换 $($exePaths.Count) 个 Claude.exe 路径的 IPv4 + IPv6 双栈阻断规则。" -ForegroundColor Green
     }
 }
 

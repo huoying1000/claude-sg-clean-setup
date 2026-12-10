@@ -1,11 +1,8 @@
 ﻿<#
 .SYNOPSIS
-    Windows 11 环境调优脚本 v1.4（支持原值备份与 -Restore 一键还原、分项授权、无强制重启）。
+    Windows 11 环境调优脚本 v1.5.0（仅记录并还原本次实际修改项、移除注册表读回验证、仅改 IPv6 时报 pending_reboot）。
 .EXAMPLE
-    # 执行调优（自动备份原时区与原 IPv6 注册表状态）
     powershell -ExecutionPolicy Bypass -File .\scripts\win-env-tune.ps1 -SkipRebootPrompt -NoPause
-
-    # 一键还原到调优前状态
     powershell -ExecutionPolicy Bypass -File .\scripts\win-env-tune.ps1 -Restore -NoPause
 #>
 
@@ -23,7 +20,6 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $BackupPath = Join-Path $ScriptDir "win-env-backup.local.json"
 $RegPath = "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters"
 
-# 自动 UAC 管理员提权（带 -Wait -PassThru 透传退出码）
 $currentPrincipal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $currentPrincipal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     Write-Host "正在请求管理员权限 (UAC)..." -ForegroundColor Yellow
@@ -43,78 +39,103 @@ if ($Restore) {
         exit 1
     }
     $bak = Get-Content -Path $BackupPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    Write-Host "=== 正在还原调优前的 Windows 时区与 IPv6 设置 ===" -ForegroundColor Cyan
-    if ($bak.OriginalTimezone) {
+    Write-Host "=== 正在仅还原上次由本脚本修改的项 ===" -ForegroundColor Cyan
+
+    if ($bak.ModifiedTimezone -and $bak.OriginalTimezone) {
         tzutil /s "$($bak.OriginalTimezone)"
         if ($LASTEXITCODE -ne 0) { Write-Error "还原时区失败"; exit 1 }
         Write-Host "[OK] 已还原时区: $(tzutil /g)" -ForegroundColor Green
-    }
-    if ($bak.Ipv6Existed) {
-        New-ItemProperty -Path $RegPath -Name "DisabledComponents" -Value ([int]$bak.OriginalIpv6Value) -PropertyType DWord -Force | Out-Null
-        Write-Host "[OK] 已还原 DisabledComponents = $($bak.OriginalIpv6Value)" -ForegroundColor Green
     } else {
-        Remove-ItemProperty -Path $RegPath -Name "DisabledComponents" -ErrorAction SilentlyContinue
-        Write-Host "[OK] 已移除 DisabledComponents（恢复为原本不存在状态）" -ForegroundColor Green
+        Write-Host "[SKIP] 上次未修改时区，保持当前时区不变。" -ForegroundColor DarkGray
     }
-    Write-Host "`n[完成] 还原完成，请手动重启电脑使 IPv6 设置生效。" -ForegroundColor Yellow
+
+    $needReboot = $false
+    if ($bak.ModifiedIpv6) {
+        if ($bak.Ipv6Existed) {
+            New-ItemProperty -Path $RegPath -Name "DisabledComponents" -Value ([int]$bak.OriginalIpv6Value) -PropertyType DWord -Force | Out-Null
+            $check = (Get-ItemProperty -Path $RegPath -Name "DisabledComponents" -ErrorAction Stop).DisabledComponents
+            if ($check -ne [int]$bak.OriginalIpv6Value) { Write-Error "还原 DisabledComponents 读回校验失败"; exit 1 }
+            Write-Host "[OK] 已还原 DisabledComponents = $check" -ForegroundColor Green
+        } else {
+            if (Get-ItemProperty -Path $RegPath -Name "DisabledComponents" -ErrorAction SilentlyContinue) {
+                Remove-ItemProperty -Path $RegPath -Name "DisabledComponents" -ErrorAction Stop
+            }
+            if (Get-ItemProperty -Path $RegPath -Name "DisabledComponents" -ErrorAction SilentlyContinue) {
+                Write-Error "移除 DisabledComponents 后仍存在，还原失败！"
+                exit 1
+            }
+            Write-Host "[OK] 已移除并验证 DisabledComponents 不再存在。" -ForegroundColor Green
+        }
+        $needReboot = $true
+    } else {
+        Write-Host "[SKIP] 上次未修改 IPv6 注册表，保持当前 IPv6 设置不变。" -ForegroundColor DarkGray
+    }
+
+    if ($needReboot) {
+        Write-Host "`n[完成] status=pending_reboot（已还原 IPv6 设置，请保存工作后手动重启电脑）。" -ForegroundColor Yellow
+    } else {
+        Write-Host "`n[完成] status=completed（无需重启）。" -ForegroundColor Green
+    }
     if (-not $NoPause) { try { Read-Host "`n按回车键关闭窗口" | Out-Null } catch { } }
     exit 0
 }
 
-# 首次修改前保存原值备份（不覆盖已有初始备份）
-if (-not (Test-Path $BackupPath)) {
-    $origTz = (tzutil /g).Trim()
-    $ipv6Existed = $false
-    $origIpv6 = $null
-    try {
-        $prop = Get-ItemProperty -Path $RegPath -Name "DisabledComponents" -ErrorAction Stop
+# 读取修改前状态（区分不存在与读取错误）
+$origTz = (tzutil /g).Trim()
+$ipv6Existed = $false
+$origIpv6 = $null
+if (Test-Path $RegPath) {
+    $regKey = Get-Item -Path $RegPath -ErrorAction Stop
+    if ($regKey.GetValueNames() -contains "DisabledComponents") {
         $ipv6Existed = $true
-        $origIpv6 = $prop.DisabledComponents
-    } catch { }
-
-    $bakObj = [ordered]@{
-        SavedAt           = (Get-Date).ToString("o")
-        OriginalTimezone  = $origTz
-        Ipv6Existed       = $ipv6Existed
-        OriginalIpv6Value = $origIpv6
+        $origIpv6 = $regKey.GetValue("DisabledComponents")
     }
-    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-    [System.IO.File]::WriteAllText($BackupPath, ($bakObj | ConvertTo-Json -Depth 3), $utf8NoBom)
-    Write-Host "[*] 已备份当前系统原值至 $BackupPath（随时可用 -Restore 一键还原）" -ForegroundColor DarkCyan
 }
+
+$didTz = $false
+$didIpv6 = $false
 
 if (-not $SkipTimezone) {
     Write-Host "=== [1/2] 切换系统时区为新加坡 (Singapore Standard Time, UTC+8) ===" -ForegroundColor Cyan
     tzutil /s "Singapore Standard Time"
-    if ($LASTEXITCODE -ne 0) {
-        Write-Error "设置新加坡时区失败 (exit code: $LASTEXITCODE)"
-        exit 1
-    }
+    if ($LASTEXITCODE -ne 0) { Write-Error "设置新加坡时区失败 (exit code: $LASTEXITCODE)"; exit 1 }
+    $didTz = $true
     Write-Host "当前系统时区: $(tzutil /g)" -ForegroundColor Green
 }
 
 if (-not $SkipIpv6) {
     Write-Host "`n=== [2/2] 通过注册表全局禁用 IPv6 (DisabledComponents = 255) ===" -ForegroundColor Cyan
-    Write-Host "注意：微软官方一般不建议全局禁用 IPv6；如日后不再需要，可运行 -Restore 一键恢复。" -ForegroundColor DarkYellow
-    if (-not (Test-Path $RegPath)) {
-        New-Item -Path $RegPath -Force | Out-Null
-    }
+    Write-Host "注意：微软官方一般不建议全局禁用 IPv6；如日后需要恢复，可运行 -Restore 一键还原。" -ForegroundColor DarkYellow
+    if (-not (Test-Path $RegPath)) { New-Item -Path $RegPath -Force | Out-Null }
     New-ItemProperty -Path $RegPath -Name "DisabledComponents" -Value 255 -PropertyType DWord -Force | Out-Null
-    $val = (Get-ItemProperty -Path $RegPath -Name "DisabledComponents").DisabledComponents
-    Write-Host "注册表写入成功: $RegPath\DisabledComponents = $val" -ForegroundColor Green
+    $val = (Get-ItemProperty -Path $RegPath -Name "DisabledComponents" -ErrorAction Stop).DisabledComponents
+    if ($val -ne 255) { Write-Error "DisabledComponents 写入校验失败"; exit 1 }
+    $didIpv6 = $true
+    Write-Host "注册表写入校验成功: $RegPath\DisabledComponents = $val" -ForegroundColor Green
 }
 
-Write-Host "`n[完成] 状态: pending_reboot（时区已生效；IPv6 禁用需重启 Windows 后生效）。" -ForegroundColor Yellow
+# 记录本次实际修改的项（避免还原时覆盖未授权项）
+$bakObj = [ordered]@{
+    SavedAt           = (Get-Date).ToString("o")
+    ModifiedTimezone  = $didTz
+    OriginalTimezone  = $origTz
+    ModifiedIpv6      = $didIpv6
+    Ipv6Existed       = $ipv6Existed
+    OriginalIpv6Value = $origIpv6
+}
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+[System.IO.File]::WriteAllText($BackupPath, ($bakObj | ConvertTo-Json -Depth 3), $utf8NoBom)
 
-if (-not $SkipRebootPrompt) {
-    $ans = Read-Host "是否现在重启电脑？请先保存好所有打开的文档 (y/N)"
-    if ($ans -match '^[Yy]$') {
-        Restart-Computer
+if ($didIpv6) {
+    Write-Host "`n[完成] status=pending_reboot（IPv6 禁用需重启 Windows 后生效；已记录备份 $BackupPath）。" -ForegroundColor Yellow
+    if (-not $SkipRebootPrompt) {
+        $ans = Read-Host "是否现在重启电脑？请先保存好所有打开的文档 (y/N)"
+        if ($ans -match '^[Yy]$') { Restart-Computer }
     }
+} else {
+    Write-Host "`n[完成] status=completed（未改动 IPv6，无需重启；已记录备份 $BackupPath）。" -ForegroundColor Green
 }
 
 if (-not $NoPause) {
-    try {
-        Read-Host "`n按回车键关闭窗口" | Out-Null
-    } catch { }
+    try { Read-Host "`n按回车键关闭窗口" | Out-Null } catch { }
 }

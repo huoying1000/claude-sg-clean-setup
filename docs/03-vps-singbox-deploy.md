@@ -30,7 +30,7 @@ ssh root@<VPS_IP>
 ```
 
 > **新手 3 大必看防翻车提醒**：
-> 1. 首次连接提示 `Are you sure you want to continue connecting (yes/no)?` 时，输入 `yes` 回车。
+> 1. 首次连接提示 `Are you sure you want to continue connecting (yes/no/[fingerprint])?` 时，建议先与云商控制台核对主机指纹后再输入 `yes` 回车。
 > 2. **输密码“打不进去”是正常现象**：要求输入 `root@<VPS_IP>'s password:` 时，Linux 终端出于安全考虑**不会显示任何字符或星号 `*`**。只需**右键粘贴一次 + 直接按回车**（千万不要以为没粘进去而反复右键粘贴导致认证失败）。
 > 3. **先看提示符再贴命令**：登录成功后，命令行开头会从本地的 `PS C:\...>` 变成 **`root@xxx:~#`**。**务必确认已变成 `root@...:~#` 后**，再粘贴下面的 Linux 部署命令（不要在 Windows PowerShell 里直接贴 bash 命令）。
 
@@ -38,33 +38,33 @@ ssh root@<VPS_IP>
 
 ## 3. 一键拉取并部署 `sing-box`
 
-确认提示符已是 `root@...:~#` 后，直接复制以下 3 行命令拉取固定版本 `v1.4.0` 并运行：
+确认提示符已是 `root@...:~#` 后，直接复制以下 3 行命令拉取固定版本 `v1.5.0` 并运行：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/huoying1000/claude-sg-clean-setup/v1.4.0/scripts/vps-deploy-singbox.sh -o vps-deploy-singbox.sh
+curl -fsSL https://raw.githubusercontent.com/huoying1000/claude-sg-clean-setup/v1.5.0/scripts/vps-deploy-singbox.sh -o vps-deploy-singbox.sh
 chmod +x vps-deploy-singbox.sh
 sudo ./vps-deploy-singbox.sh
 ```
 
-脚本 v1.4.0 内置事务级防护与运维能力：
-1. **托管所有权保护与文件锁**：仅修改/卸载带 `/etc/sing-box/.claude-sg-managed` 标记的配置，绝不误覆盖或误删服务器上已有其他服务。
-2. **先验上游再切换 + 失败全量回滚**：切换配置前先通过上游静态 ISP SOCKS5 实测 `api.anthropic.com/cdn-cgi/trace`，不通或非目标地区直接非零退出且不动现网；重启失败自动回滚配置、证书、凭据与本次新增的 UFW 规则。
-3. **不回显安全输入 + 默认关闭 9443**：整行粘贴 `IP:端口:用户名:密码` 隐藏不回显；首次安装默认不开启 `9443` 直出，`--update-isp` 默认继承原 9443 状态；有域名的进阶用户可通过 `--sni / --cert / --key` 接入受信任证书。
+脚本 v1.5.0 内置事务级防护与运维能力：
+1. **托管所有权保护与文件锁**：仅修改/卸载带 `/etc/sing-box/.claude-sg-managed` 标记的清单内文件，绝不误覆盖或误删服务器上已有其他服务或目录内无关文件；已托管实例重跑 `--install` 默认拒绝覆盖防误刷密码。
+2. **先验上游再切换 + 失败全量回滚**：切换配置前先通过上游静态 ISP SOCKS5 实测 `api.anthropic.com/cdn-cgi/trace`，不通或非目标地区直接非零退出且不动现网；写入、UFW、`systemctl enable/restart` 任一步失败自动回滚全部状态。
+3. **不回显安全输入 + 保留真实证书**：整行粘贴 `IP:端口:用户名:密码` 隐藏不回显且绝不在日志中打印明文；首次安装默认不开启 `9443` 直出，`--update-isp` / `--rotate-password` 完整继承原 SNI、证书路径与 9443 状态。
 4. **连接凭据与防 SSH 断线**：凭据安全写入 `/root/sing-box-credentials.txt`（600 权限，默认不回显明文密码）。若本机开着 Clash TUN 通过本 VPS 连 SSH，重启瞬间可能出现 `Connection reset` 断线，属正常现象，重连后执行：
    ```bash
    sudo ss -tlnp | grep sing-box
    sudo cat /root/sing-box-credentials.txt
    ```
 5. **后续幂等维护模式**（再次运行脚本会自动弹出菜单，或直接传参）：
-   - `sudo ./vps-deploy-singbox.sh --update-isp`：仅更换上游静态 ISP 账密，**保留现有 Trojan 密码与证书**，电脑和手机端无需重配。
-   - `sudo ./vps-deploy-singbox.sh --rotate-password`：仅轮换 Trojan 密码（凭据疑似泄露时使用）。
-   - `sudo ./vps-deploy-singbox.sh --uninstall`：停止服务并清理配置。
+   - `sudo ./vps-deploy-singbox.sh --update-isp`：仅更换上游静态 ISP 账密，**保留现有 Trojan 密码、SNI/证书与 9443 状态**。
+   - `sudo ./vps-deploy-singbox.sh --rotate-password`：仅轮换 Trojan 密码（凭据疑似泄露时**立刻**使用）。
+   - `sudo ./vps-deploy-singbox.sh --uninstall`：停止服务并仅清理本脚本托管的清单内文件。
 
 ---
 
 ## 4. 关键必查：云商安全组 / 外部防火墙放行
 
-脚本已自动在 Ubuntu 系统内配置好 `ufw` 放行，但**阿里云、腾讯云、AWS Lightsail、Oracle Cloud、Vultr、DigitalOcean 等云商控制台通常还有一层外部安全组（Security Group / Firewall）**。
+本脚本默认**不会强行开启原本关闭的 UFW**（仅在检测到 UFW 原本已处于 `active` 时，才会自动探测实测 SSH 端口并追加放行 `443 / 8443`）。同时，**阿里云、腾讯云、AWS Lightsail、Oracle Cloud、Vultr、DigitalOcean 等云商控制台通常自带外部安全组（Security Group / Firewall）**。
 
 如果后续 Clash 测试全部超时，请第一时间登录云商控制台，放行以下 **入站（Inbound）TCP 端口**：
 - `TCP 443`（主）

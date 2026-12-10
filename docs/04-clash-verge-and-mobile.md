@@ -14,10 +14,8 @@
 
 ## 1. 一键生成本地配置文件（免手动改 YAML）
 
-- **AI 自动代办（推荐）**：直接把 VPS IP 和 Trojan 密码交给 AI，由 AI 运行 `render-clash-config.ps1 -VpsIp ... -TrojanPassword ... -NoPause` 一键生成。
-- **手动双击方式**：直接双击 [`scripts/2-render-clash-config.cmd`](../scripts/2-render-clash-config.cmd)，按提示依次粘贴 `<VPS_IP>` 与 `<TROJAN_PASSWORD>`，脚本会自动校验格式并生成无 BOM UTF-8 的：
-  1. `configs/clash-verge-sg.yaml`（已被 `.gitignore` 忽略，不会误提交到 Git）；
-  2. 手机端 Shadowrocket 专用的 `trojan://` 链接（仅包含 443 / 8443）。
+- **本地双击安全生成（推荐，密码隐藏不回显且不经过聊天框）**：直接双击 [`scripts/2-render-clash-config.cmd`](../scripts/2-render-clash-config.cmd)，按提示输入 `<VPS_IP>` 与隐藏输入的 `<TROJAN_PASSWORD>`，自动原子写入无 BOM UTF-8 的 `configs/clash-verge-sg.yaml`（默认不含未启用的 `9443`，也不在屏幕打印明文手机链接；如需导出 Shadowrocket 链接请显式传 `-PrintMobileLinks`）。
+- **命令行进阶参数**：若 VPS 使用了真实域名受信任证书，可传 `-Sni <域名> -VerifyCert`（将自动把 `skip-cert-verify` 设为 `false`）。
 - **手动替换方式**：复制 [`configs/clash-verge-sg.template.yaml`](../configs/clash-verge-sg.template.yaml) 为 `clash-verge-sg.yaml`，全局替换 `<VPS_IP>` 和 `<TROJAN_PASSWORD>`（注意删掉尖括号 `< >`）。
 
 ### 为什么日常建议用“规则模式 (Rule)”而不是“全局 (Global)”？
@@ -43,7 +41,7 @@
 ### 新手高频卡点排错
 
 - **卡点 A：Service Mode 安装失败 / 图标一直灰或红**
-  1. 常见原因是被 Windows Defender / 火绒 / 360 拦截了 `clash-verge-service.exe`，请先将 Clash Verge 安装目录加入杀软白名单；
+  1. 先核对安装包确实下载自官方 GitHub Releases 并检查安全软件的具体拦截事件日志（**不建议直接把整个目录加入杀软白名单**）；
   2. 彻底退出 Clash Verge Rev，右键图标选择 **「以管理员身份运行」**，在设置页点击卸载服务模式后再重新安装；
   3. 按 `Win+R` 输入 `services.msc`，确认 `Clash Verge Service` 状态为「正在运行」。
 - **卡点 B：开启 TUN 模式后断网、装完 VMware 后报 `TUN 虚拟网卡没有建好`，或与 WSL2 / Docker / 公司 VPN 冲突**

@@ -13,9 +13,74 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Lint shell scripts (bash -n)
+      - name: Lint shell scripts & run Bash fault-injection tests
         run: |
           bash -n scripts/vps-deploy-singbox.sh
+          bash - <<'TEST'
+          set -euo pipefail
+          WORK="$(mktemp -d /tmp/sb-ci.XXXXXX)"
+          trap 'rm -rf "${WORK}"' EXIT
+          MOCK_BIN="${WORK}/bin"
+          mkdir -p "${MOCK_BIN}" "${WORK}/etc" "${WORK}/certs"
+          touch "${WORK}/etc/unrelated.txt"
+          cat > "${MOCK_BIN}/sing-box" <<'EOF'
+          #!/usr/bin/env bash
+          if [[ "$1" == "version" ]]; then echo "sing-box version 1.12.0"; exit 0; fi
+          if [[ "$1" == "check" ]]; then jq empty "$3"; exit $?; fi
+          exit 0
+          EOF
+          cat > "${MOCK_BIN}/systemctl" <<'EOF'
+          #!/usr/bin/env bash
+          if [[ "$1" == "enable" && "${MOCK_FAIL_ENABLE:-0}" == "1" ]]; then exit 1; fi
+          if [[ "$1" == "stop" && "${MOCK_FAIL_STOP:-0}" == "1" ]]; then exit 1; fi
+          if [[ "$1" == "is-active" ]]; then echo "active"; exit 0; fi
+          if [[ "$1" == "is-enabled" ]]; then exit 1; fi
+          exit 0
+          EOF
+          cat > "${MOCK_BIN}/ufw" <<'EOF'
+          #!/usr/bin/env bash
+          echo "Status: inactive"; exit 0
+          EOF
+          cat > "${MOCK_BIN}/ss" <<'EOF'
+          #!/usr/bin/env bash
+          exit 0
+          EOF
+          cat > "${MOCK_BIN}/curl" <<'EOF'
+          #!/usr/bin/env bash
+          if [[ "$*" == *"cdn-cgi/trace"* ]]; then echo -e "ip=198.18.0.5\nloc=SG"; exit 0; fi
+          echo "198.18.0.9"
+          EOF
+          chmod +x "${MOCK_BIN}"/*
+          export PATH="${MOCK_BIN}:${PATH}"
+          export SINGBOX_CONFIG_DIR="${WORK}/etc"
+          export SINGBOX_CRED_FILE="${WORK}/cred.txt"
+          export SINGBOX_LOCK_FILE="${WORK}/lock"
+          export SINGBOX_ALLOW_NONROOT_TEST="true"
+
+          SECRET_PASS="CiTestSecretPass999!"
+          OUT="$(printf '198.18.0.10:01080:myuser:%s\nN\n' "${SECRET_PASS}" | bash scripts/vps-deploy-singbox.sh --install 2>&1)"
+          ! grep -q "${SECRET_PASS}" <<< "${OUT}"
+          [[ "$(jq -r '.outbounds[0].server_port' "${WORK}/etc/config.json")" == "1080" ]]
+          ! bash scripts/vps-deploy-singbox.sh --install --non-interactive >/dev/null 2>&1
+
+          cp "${WORK}/etc/certs/cert.pem" "${WORK}/certs/trusted.crt"
+          cp "${WORK}/etc/certs/private.key" "${WORK}/certs/trusted.key"
+          ISP_HOST="198.18.0.10" ISP_PORT="1080" ISP_USER="u" ISP_PASS="p" \
+            bash scripts/vps-deploy-singbox.sh --install --force-reinstall --non-interactive --sni "my.example.com" --cert "${WORK}/certs/trusted.crt" --key "${WORK}/certs/trusted.key" >/dev/null
+          bash scripts/vps-deploy-singbox.sh --rotate-password --non-interactive >/dev/null
+          [[ "$(jq -r '.inbounds[0].tls.server_name' "${WORK}/etc/config.json")" == "my.example.com" ]]
+          [[ "$(jq -r '.inbounds[0].tls.certificate_path' "${WORK}/etc/config.json")" == "${WORK}/certs/trusted.crt" ]]
+
+          OLD_PASS="$(jq -r '.inbounds[0].users[0].password' "${WORK}/etc/config.json")"
+          ! MOCK_FAIL_ENABLE=1 bash scripts/vps-deploy-singbox.sh --rotate-password --non-interactive >/dev/null 2>&1
+          [[ "$(jq -r '.inbounds[0].users[0].password' "${WORK}/etc/config.json")" == "${OLD_PASS}" ]]
+
+          ! MOCK_FAIL_STOP=1 bash scripts/vps-deploy-singbox.sh --uninstall --non-interactive >/dev/null 2>&1
+          bash scripts/vps-deploy-singbox.sh --uninstall --non-interactive >/dev/null
+          [[ -f "${WORK}/etc/unrelated.txt" ]]
+          ! bash scripts/vps-deploy-singbox.sh --uninstall --non-interactive >/dev/null 2>&1
+          echo "All CI Bash fault-injection tests passed!"
+          TEST
 
       - name: Validate Windows script encodings & line endings (PS1 BOM+CRLF, CMD no-BOM+CRLF)
         run: |

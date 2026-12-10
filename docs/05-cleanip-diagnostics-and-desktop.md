@@ -27,8 +27,8 @@
 | **系统时区显示 `Asia/Shanghai`（扣 30 分）** | 本机时区未切换，或 Chrome 未彻底重启 | 双击 `scripts/1-win-env-tune.cmd`（设为 `Singapore Standard Time`），然后**彻底退出 Chrome（含托盘/后台进程）**再重新打开。 |
 | **浏览器语言包含 `zh-CN`（扣 22 分）** | 英文分身语言设置未清理干净 | 打开 `chrome://settings/languages`，把 English 置顶并彻底移除 `zh-CN`，重启浏览器。 |
 | **WebRTC 漏真实 IP（分数暴跌）** | 未开启 TUN 或未点亮 WebRTC Control 插件 | 1. 确认 Clash 已开启 TUN 模式；<br>2. 点击 Chrome 右上角拼图图标 → 固定 `WebRTC Control` → 左键点亮变蓝。 |
-| **TCP 协议栈 / 连接延迟差提示** | 经过 VPS 中转的固有物理网络特征 | **正常现象，直接忽略**，不会导致风控。 |
-| **中文字体特征（`SimHei / KaiTi / MiSans`）** | 中文 Windows 真机自带系统字体 | 路线 A 真机固有特征，总分达 **95~96 分（0 异常）** 即可放心使用；如介意可切换路线 B（VMware 英文 Win 11）。 |
+| **TCP 协议栈 / 连接延迟差提示** | 经过 VPS 中转的固有物理网络特征 | 中转架构正常特征，一般无需针对性改动。 |
+| **中文字体特征（`SimHei / KaiTi / MiSans`）** | 中文 Windows 真机自带系统字体 | 路线 A 真机固有特征；如希望消除系统字体特征，可改用路线 B（VMware 英文 Win 11）。 |
 
 ---
 
