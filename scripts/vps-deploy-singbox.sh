@@ -58,6 +58,7 @@ while [[ $# -gt 0 ]]; do
     --sni) SNI_OVERRIDE="${2:?--sni 需要参数}"; shift 2 ;;
     --cert) CUSTOM_CERT="${2:?--cert 需要参数}"; shift 2 ;;
     --key) CUSTOM_KEY="${2:?--key 需要参数}"; shift 2 ;;
+    --loc) EXPECTED_LOC="${2:?--loc 需要两位地区码，如 SG/JP/US/UK}"; shift 2 ;;
     -h|--help)
       cat <<'HELP'
 用法: sudo bash vps-deploy-singbox.sh [选项]
@@ -65,6 +66,7 @@ while [[ $# -gt 0 ]]; do
   --update-isp           仅更换上游静态 ISP（保留现有密码、SNI/证书与 9443 状态）
   --rotate-password      仅轮换 Trojan 密码（保留现有上游、SNI/证书与 9443 状态）
   --uninstall            仅卸载本脚本托管的清单内文件（绝不删除目录内无关文件）
+  --loc <CODE>           期望上游出口地区码（默认 SG，支持 JP/US/UK 等两位 ISO 码）
   --enable-direct        启用 9443 原生直出端口
   --disable-direct       关闭 9443 原生直出端口
   --non-interactive      非交互模式（从环境变量 ISP_HOST/ISP_PORT/ISP_USER/ISP_PASS 读取）

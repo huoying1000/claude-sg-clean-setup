@@ -6,7 +6,7 @@
 [![Server: sing-box](https://img.shields.io/badge/Server-sing--box-green)](docs/03-vps-singbox-deploy.md)
 [![Sanitization Check](https://github.com/huoying1000/claude-sg-clean-setup/actions/workflows/sanitization-check.yml/badge.svg)](.github/workflows/sanitization-check.yml)
 
-> **为 AI 协作代办而生的「新加坡独享静态 ISP + VPS 双端口 Trojan/TLS + Clash Verge Rev」部署与运维套件。**
+> **为 AI 协作代办而生的「独享静态 ISP + VPS 双端口 Trojan/TLS + Clash Verge Rev」部署与运维套件（默认以新加坡 SG 为例，同样支持日本 JP、美国 US、英国 UK 等支持地区）。**
 > 把仓库链接交给本地 AI 助手（Antigravity / Codex / Cursor 等），AI 会先执行只读预检，再按阶段自动运行本机脚本、校验配置与排错；涉及付款、密码输入、UAC 提权与 Clash 开关等高敏感动作则清晰交接给你本人完成。
 
 ---
@@ -16,24 +16,24 @@
 | 准备项 | 你需要做什么 | 参考成本 / 说明 |
 | --- | --- | --- |
 | **1. 一台 Windows 11 电脑** | 具备管理员权限；若选路线 B（VMware 安全屋）建议 ≥ 16GB 内存 + D 盘 60GB+ | 零基础默认推荐**路线 A（真机轻量化）** |
-| **2. 新加坡独享静态 ISP (SOCKS5)** | 付款购买后拿到 `IP:端口:用户名:密码`（**不是官网登录邮箱密码**），买后先用 CleanIP 验货 | 约 \$4 ~ \$10 / 月；3 分钟傻瓜选型下单指南见 [docs/01](docs/01-ip-selection-and-pitfalls.md) |
-| **3. 新加坡轻量 VPS** | 选购 `1C1G` / `Ubuntu 24.04 LTS` / 仅 IPv4（关 IPv6 与自动备份），拿到 `VPS IPv4` + `root 密码`，并在云商控制台放行 TCP `443 / 8443` | 约 \$4 ~ \$6 / 月；Vultr 支付/邮编防坑见 [docs/03](docs/03-vps-singbox-deploy.md) |
+| **2. 目标地区独享静态 ISP (SOCKS5)** | 付款购买后拿到 `IP:端口:用户名:密码`（**不是官网登录邮箱密码**），买后先用 CleanIP 验货 | 约 \$4 ~ \$10 / 月；默认 `SG`，也支持 `JP/US/UK`，3 分钟选型指南见 [docs/01](docs/01-ip-selection-and-pitfalls.md) |
+| **3. 同地区（或就近）轻量 VPS** | 选购 `1C1G` / `Ubuntu 24.04 LTS` / 仅 IPv4（关 IPv6 与自动备份），拿到 `VPS IPv4` + `root 密码`，并在云商控制台放行 TCP `443 / 8443` | 约 \$4 ~ \$6 / 月；非新加坡地区传 `--loc JP/US/UK`，详见 [docs/03](docs/03-vps-singbox-deploy.md) |
 | **4. 两个基础软件** | 已安装 **Google Chrome** 与 **Clash Verge Rev**（[官方 GitHub Releases](https://github.com/clash-verge-rev/clash-verge-rev/releases)，认准 `x64-setup.exe`） | 免费；若国内暂无临时梯子，可在第 3 步 VPS 跑通后再装 Chrome 插件 |
 
 ### 人类 vs AI 清晰分工
 
 - **你亲自完成（保安全红线，密码不进聊天框）**：付款买静态 ISP 和 VPS → 弹出 UAC 时确认提权 → 在 SSH 与本地弹窗中隐藏粘贴凭据 → 在 Clash Verge Rev 导入生成的 `.yaml` 并开 3 个开关 → 在英文 Chrome 分身打开 `cleanip.io/claude` 脱敏验收。
-- **AI 与脚本自动代办**：只读预检本机状态与端口冲突 → 自动拉取仓库 → 备份原值并调优 Windows 时区/IPv6（支持 `-Restore` 还原）→ 事务级部署 VPS `sing-box` 并先测上游连通性 → 安全渲染并通过结构校验输出本地 `configs/clash-verge-sg.yaml` → 原子安装 Claude Desktop `ActiveStore` 双栈防火墙隔离与桌面守卫快捷方式。
+- **AI 与脚本自动代办**：按目标地区（`-Region SG/JP/US-West/US-East/UK`）只读预检本机状态与端口冲突 → 自动拉取仓库 → 备份原值并调优 Windows 时区/IPv6（支持 `-Restore` 还原）→ 事务级部署 VPS `sing-box` 并先测上游连通性 → 安全渲染并通过结构校验输出本地 `configs/clash-verge-sg.yaml` → 原子安装 Claude Desktop `ActiveStore` 双栈防火墙隔离与桌面守卫快捷方式。
 
 ---
 
 ## 最快上手方式（实验预览 · Windows CI 通过，真实端到端未验证）
 
 - **最懒方式 A（有本地 AI 助手）**：连网页都不用点下载，直接把下面这句话发给你的本地 AI（Antigravity / Codex / Cursor 等）：
-  > **「请从 `https://github.com/huoying1000/claude-sg-clean-setup` 拉取实验预览 `v1.6.1` 到独立版本目录（若目标目录已存在请停止不要覆盖），先运行只读预检并读取 `.agents/skills/claude-sg-setup/SKILL.md` 带我一步步完成搭建。」**
+  > **「请从 `https://github.com/huoying1000/claude-sg-clean-setup` 拉取实验预览 `v1.7.0` 到独立版本目录（若目标目录已存在请停止不要覆盖），先运行只读预检并读取 `.agents/skills/claude-sg-setup/SKILL.md` 带我一步步完成搭建。」**
 - **最懒方式 B（手动开始，1 行命令下载到独立版本目录；已存在即停止）**：按 `Win + X` → 选「终端」，复制粘贴下面这一行直接回车：
   ```powershell
-  $v="1.6.1"; $d="$env:USERPROFILE\claude-sg-clean-setup-$v"; if(Test-Path -LiteralPath $d){ Write-Warning "目标目录已存在：$d，已停止下载以免覆盖旧配置。运行 explorer `"$d`" 可直接打开。"; return }; $z="$env:TEMP\claude-sg-$v.zip"; Invoke-WebRequest "https://github.com/huoying1000/claude-sg-clean-setup/archive/refs/tags/v$v.zip" -OutFile $z; Expand-Archive -LiteralPath $z -DestinationPath $env:USERPROFILE; Remove-Item -LiteralPath $z; explorer $d
+  $v="1.7.0"; $d="$env:USERPROFILE\claude-sg-clean-setup-$v"; if(Test-Path -LiteralPath $d){ Write-Warning "目标目录已存在：$d，已停止下载以免覆盖旧配置。运行 explorer `"$d`" 可直接打开。"; return }; $z="$env:TEMP\claude-sg-$v.zip"; Invoke-WebRequest "https://github.com/huoying1000/claude-sg-clean-setup/archive/refs/tags/v$v.zip" -OutFile $z; Expand-Archive -LiteralPath $z -DestinationPath $env:USERPROFILE; Remove-Item -LiteralPath $z; explorer $d
   ```
 - **网页版 AI（无本地终端）**：直接把 [SKILL.md](.agents/skills/claude-sg-setup/SKILL.md) 全文复制发给 AI 即可开始一对一引导。
 

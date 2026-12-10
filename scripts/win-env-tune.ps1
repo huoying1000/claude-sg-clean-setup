@@ -1,13 +1,22 @@
 ﻿<#
 .SYNOPSIS
-    Windows 11 环境调优脚本 v1.6.0（先保存恢复点再修改、重复运行不覆盖原始快照、仅值实际变更时标记与提示重启）。
+    Windows 11 环境调优脚本 v1.7.0（支持多地区时区映射 SG/JP/US-West/US-East/UK、先备份后修改、重复运行不覆盖原始快照）。
 .EXAMPLE
+    # 默认新加坡 (SG)
     powershell -ExecutionPolicy Bypass -File .\scripts\win-env-tune.ps1 -SkipRebootPrompt -NoPause
+
+    # 指定日本 (JP) 或美国西岸 (US-West)
+    powershell -ExecutionPolicy Bypass -File .\scripts\win-env-tune.ps1 -Region JP -SkipRebootPrompt -NoPause
+
+    # 一键还原本次修改项
     powershell -ExecutionPolicy Bypass -File .\scripts\win-env-tune.ps1 -Restore -NoPause
 #>
 
 [CmdletBinding()]
 param(
+    [ValidateSet("SG", "JP", "US-West", "US-East", "UK")]
+    [string]$Region = "SG",
+    [string]$TargetTimezone = "",
     [switch]$Restore,
     [switch]$SkipTimezone,
     [switch]$SkipIpv6,
@@ -20,10 +29,20 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $BackupPath = Join-Path $ScriptDir "win-env-backup.local.json"
 $RegPath = "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters"
 
+$RegionTzMap = @{
+    "SG"      = "Singapore Standard Time"
+    "JP"      = "Tokyo Standard Time"
+    "US-West" = "Pacific Standard Time"
+    "US-East" = "Eastern Standard Time"
+    "UK"      = "GMT Standard Time"
+}
+$EffectiveTz = if ($TargetTimezone) { $TargetTimezone.Trim() } else { $RegionTzMap[$Region] }
+
 $currentPrincipal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $currentPrincipal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     Write-Host "正在请求管理员权限 (UAC)..." -ForegroundColor Yellow
-    $argList = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$PSCommandPath`"")
+    $argList = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$PSCommandPath`"", "-Region", $Region)
+    if ($TargetTimezone) { $argList += @("-TargetTimezone", "`"$TargetTimezone`"") }
     if ($Restore) { $argList += "-Restore" }
     if ($SkipTimezone) { $argList += "-SkipTimezone" }
     if ($SkipIpv6) { $argList += "-SkipIpv6" }
@@ -78,7 +97,6 @@ if ($Restore) {
         Write-Host "[SKIP] 未修改过 IPv6 注册表，保持当前 IPv6 设置不变。" -ForegroundColor DarkGray
     }
 
-    # 还原成功后移除已撤销的恢复点，允许未来重新记录干净原值
     Remove-Item -LiteralPath $BackupPath -ErrorAction SilentlyContinue
 
     if ($needReboot) {
@@ -90,7 +108,6 @@ if ($Restore) {
     exit 0
 }
 
-# 1. 在做任何系统修改之前，先读取或加载未撤销的原始恢复点（避免重跑覆盖原值）
 $origTz = (tzutil /g).Trim()
 $ipv6Existed = $false
 $origIpv6 = $null
@@ -120,17 +137,16 @@ if (Test-Path -LiteralPath $BackupPath) {
     $bakObj.Ipv6Existed = [bool]$existing.Ipv6Existed
     $bakObj.OriginalIpv6Value = $existing.OriginalIpv6Value
 } else {
-    # 首次修改前先原子落盘初始恢复点，确保中途失败也有恢复点
     Save-BackupAtomic -Obj $bakObj
 }
 
 $ipv6ChangedThisRun = $false
 
 if (-not $SkipTimezone) {
-    Write-Host "=== [1/2] 切换系统时区为新加坡 (Singapore Standard Time, UTC+8) ===" -ForegroundColor Cyan
-    if ($origTz -ne "Singapore Standard Time") {
-        tzutil /s "Singapore Standard Time"
-        if ($LASTEXITCODE -ne 0) { Write-Error "设置新加坡时区失败 (exit code: $LASTEXITCODE)"; exit 1 }
+    Write-Host "=== [1/2] 切换系统时区为 $Region ($EffectiveTz) ===" -ForegroundColor Cyan
+    if ($origTz -ne $EffectiveTz) {
+        tzutil /s "$EffectiveTz"
+        if ($LASTEXITCODE -ne 0) { Write-Error "设置时区 $EffectiveTz 失败 (exit code: $LASTEXITCODE)"; exit 1 }
         $bakObj.ModifiedTimezone = $true
         Save-BackupAtomic -Obj $bakObj
     }
