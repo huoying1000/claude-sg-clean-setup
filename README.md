@@ -27,13 +27,13 @@
 
 ---
 
-## 最快上手方式（告别手动点下载、解压、找目录）
+## 最快上手方式（实验预览 · Windows CI 通过，真实端到端未验证）
 
-- **最懒方式 A（有本地 AI 助手，推荐）**：连网页都不用点下载，直接把下面这句话发给你的本地 AI（Antigravity / Codex / Cursor 等）：
-  > **「请从 `https://github.com/huoying1000/claude-sg-clean-setup` 拉取最新稳定版 `v1.6.0` 到我本地固定目录，先运行只读预检并读取 `.agents/skills/claude-sg-setup/SKILL.md` 带我一步步完成搭建。」**
-- **最懒方式 B（手动开始，1 行命令自动下载解压并打开文件夹）**：按 `Win + X` → 选「终端」，复制粘贴下面这一行直接回车：
+- **最懒方式 A（有本地 AI 助手）**：连网页都不用点下载，直接把下面这句话发给你的本地 AI（Antigravity / Codex / Cursor 等）：
+  > **「请从 `https://github.com/huoying1000/claude-sg-clean-setup` 拉取实验预览 `v1.6.1` 到独立版本目录（若目标目录已存在请停止不要覆盖），先运行只读预检并读取 `.agents/skills/claude-sg-setup/SKILL.md` 带我一步步完成搭建。」**
+- **最懒方式 B（手动开始，1 行命令下载到独立版本目录；已存在即停止）**：按 `Win + X` → 选「终端」，复制粘贴下面这一行直接回车：
   ```powershell
-  $d="$env:USERPROFILE\claude-sg-clean-setup"; $z="$env:TEMP\sg.zip"; Invoke-WebRequest "https://github.com/huoying1000/claude-sg-clean-setup/archive/refs/tags/v1.6.0.zip" -OutFile $z; Expand-Archive $z $env:USERPROFILE -Force; if(Test-Path $d){Remove-Item $d -Recurse -Force}; Move-Item "$env:USERPROFILE\claude-sg-clean-setup-1.6.0" $d; Remove-Item $z; explorer $d
+  $v="1.6.1"; $d="$env:USERPROFILE\claude-sg-clean-setup-$v"; if(Test-Path -LiteralPath $d){ Write-Warning "目标目录已存在：$d，已停止下载以免覆盖旧配置。运行 explorer `"$d`" 可直接打开。"; return }; $z="$env:TEMP\claude-sg-$v.zip"; Invoke-WebRequest "https://github.com/huoying1000/claude-sg-clean-setup/archive/refs/tags/v$v.zip" -OutFile $z; Expand-Archive -LiteralPath $z -DestinationPath $env:USERPROFILE; Remove-Item -LiteralPath $z; explorer $d
   ```
 - **网页版 AI（无本地终端）**：直接把 [SKILL.md](.agents/skills/claude-sg-setup/SKILL.md) 全文复制发给 AI 即可开始一对一引导。
 
